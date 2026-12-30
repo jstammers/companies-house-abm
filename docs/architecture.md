@@ -33,7 +33,7 @@ tree.
    uv workspace member; built separately via `make build-rust`.
 
 **Status**: Alpha (v0.4.1 ABM / v0.2.1 companies-house) · **License**: MIT ·
-**Python**: >=3.10 (CI tests 3.10-3.13)
+**Python**: >=3.12 (CI tests 3.12-3.14)
 
 ## Repository Structure
 

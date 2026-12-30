@@ -6,7 +6,7 @@ build-backend = "maturin"
 name = "companies-house-abm-rust"
 version = "0.1.0"
 description = "Rust-backed ABM simulation core for Companies House data"
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 
 [tool.maturin]
 python-source = "python"

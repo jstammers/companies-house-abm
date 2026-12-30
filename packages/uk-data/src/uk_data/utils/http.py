@@ -6,7 +6,7 @@ import base64
 import threading
 import time
 from collections import OrderedDict
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -22,8 +22,6 @@ _DEFAULT_TIMEOUT = 10  # seconds
 _CACHE_MAX_ENTRIES = 256
 _CACHE: OrderedDict[str, Any] = OrderedDict()
 _CACHE_LOCK = threading.Lock()
-
-T = TypeVar("T")
 
 
 def _cache_get(key: str) -> Any | None:
@@ -55,7 +53,7 @@ def _get_client(*, timeout: int = _DEFAULT_TIMEOUT) -> httpx.Client:
     )
 
 
-def retry(
+def retry[T](
     fn: Callable[..., T],
     /,
     *args: Any,

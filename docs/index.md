@@ -134,7 +134,7 @@ asset market module.
 
 ### Prerequisites
 
-- Python 3.10+
+- Python 3.12+
 - [uv](https://docs.astral.sh/uv/) for package management
 
 ### Setup

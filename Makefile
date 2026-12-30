@@ -59,8 +59,10 @@ test-matrix-cov:
 # extends past the latest published release, per pysentry's own "unfixable"
 # classification. --ignore-while-no-fix drops it only until a fixed version
 # ships, at which point this scan starts failing again until it's upgraded.
+# GHSA-rr9w-vmjp-9cg9 (pillow, MEDIUM) affects every release up to 13.0.0. It
+# needs ImageMath, which nothing here uses; pillow only comes with matplotlib.
 pysentry:
-	uv run pysentry-rs --ignore-while-no-fix PYSEC-2026-89
+	uv run pysentry-rs --ignore-while-no-fix PYSEC-2026-89 --ignore-while-no-fix GHSA-rr9w-vmjp-9cg9
 
 
 # Build the Rust ABM extension (requires cargo + maturin)

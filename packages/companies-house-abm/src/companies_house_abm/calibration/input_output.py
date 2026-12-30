@@ -2,22 +2,16 @@
 
 The 13-sector coefficient matrix and final-demand shares are specific to
 the ABM's sector model, not to the generic ``uk-data`` package — hence
-this module lives here.  Values come from the ONS Input-Output Analytical
-Tables (2019 release) and Blue Book 2023 Table 2.4, with an optional
-live-data enrichment from ONS GVA series when those series are
-addressable via the Zebedee API.
+this module lives here.  Values are published figures from the ONS
+Input-Output Analytical Tables (2019 release) and Blue Book 2023 Table 2.4;
+nothing is fetched.
 
 All data is Crown Copyright, reproduced under the Open Government Licence.
 """
 
 from __future__ import annotations
 
-import logging
 from typing import Any
-
-from uk_data.adapters.ons import _latest_float
-
-logger = logging.getLogger(__name__)
 
 # ABM sectors mapped to ONS section letters (SIC 2007).
 _SECTOR_TO_SIC: dict[str, str] = {
@@ -160,21 +154,8 @@ _FINAL_DEMAND_SHARES: dict[str, float] = {
     "other_services": 0.038,
 }
 
-# ONS GVA series that can enrich final-demand shares when reachable.
-# Currently only four of thirteen sectors are addressable via the ONS
-# Zebedee API; the remainder return 404.  With fewer than five live
-# values we keep the static Blue Book shares.
-_GVA_SERIES: dict[str, str] = {
-    "agriculture": "L2KL",
-    "construction": "L2N8",
-    "wholesale_retail": "L2NC",
-    "hospitality": "L2NE",
-}
 
-_MIN_LIVE_SERIES_FOR_ENRICHMENT = 5
-
-
-def fetch_input_output_table() -> dict[str, Any]:
+def input_output_table() -> dict[str, Any]:
     """Return the ABM's 13-sector input-output structure.
 
     Returns:
@@ -187,28 +168,13 @@ def fetch_input_output_table() -> dict[str, Any]:
         - ``"final_demand_shares"`` - dict mapping each sector to its share
           of total final demand; normalised to sum to 1.0.
     """
-    final_demand_shares = dict(_FINAL_DEMAND_SHARES)
-
-    gva_values: dict[str, float] = {}
-    for sector, sid in _GVA_SERIES.items():
-        val = _latest_float(sid)
-        if val is not None and val > 0:
-            gva_values[sector] = val
-
-    if len(gva_values) >= _MIN_LIVE_SERIES_FOR_ENRICHMENT:
-        total_gva = sum(gva_values.values())
-        for sector, gva in gva_values.items():
-            final_demand_shares[sector] = gva / total_gva
-
-    total_share = sum(final_demand_shares.values())
-    if total_share > 0:
-        final_demand_shares = {
-            k: v / total_share for k, v in final_demand_shares.items()
-        }
-
+    total_share = sum(_FINAL_DEMAND_SHARES.values())
     return {
         "sectors": list(_SECTOR_TO_SIC.keys()),
         "sector_sic_mapping": dict(_SECTOR_TO_SIC),
         "use_coefficients": {k: dict(v) for k, v in _USE_COEFFICIENTS.items()},
-        "final_demand_shares": final_demand_shares,
+        "final_demand_shares": {
+            sector: share / total_share
+            for sector, share in _FINAL_DEMAND_SHARES.items()
+        },
     }

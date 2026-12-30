@@ -32,7 +32,7 @@ This repository contains three packages:
 | Package | Install | Description |
 |---------|---------|-------------|
 | [`companies-house`](packages/companies-house/) | `pip install companies-house[xbrl,llm]` | Standalone data ingestion and analysis |
-| [`companies_house_abm`](packages/companies-house-abm/) | `pip install companies_house_abm` | ABM simulation (depends on `companies-house`) |
+| [`companies_house_abm`](packages/companies-house-abm/) | `pip install companies_house_abm` | ABM simulation (calibrated with `uk-data`) |
 | [`uk-data`](packages/uk-data/README.md) | `pip install uk-data` | Unified client for UK public economic data (ONS, BoE, HMRC, Land Registry, Companies House, EPC) |
 
 ## Installation
@@ -76,6 +76,9 @@ companies-house fetch 01873499 --db companies.duckdb --api-key YOUR_KEY
 # Ingest bulk XBRL data into DuckDB
 companies-house ingest --archive-dir ./zips/ --db companies.duckdb
 
+# Ingest bulk XBRL data into Parquet instead
+companies-house ingest --zip-dir ./zips/ --output accounts.parquet
+
 # Query the DuckDB database
 companies-house db-query "SELECT company_id, turnover_gross_operating_revenue FROM filings LIMIT 10" --db companies.duckdb
 
@@ -83,23 +86,21 @@ companies-house db-query "SELECT company_id, turnover_gross_operating_revenue FR
 companies-house report "Exel Computer Systems" --parquet accounts.parquet
 ```
 
+### UK Data CLI
+
+```bash
+# Save a snapshot of public UK economic data
+ukd fetch-data --output ./data/
+
+# Fetch specific sources
+ukd fetch-data --source ons --source boe
+```
+
 ### ABM CLI
 
 ```bash
-# Ingest Companies House XBRL data into Parquet
-companies_house_abm ingest --output accounts.parquet
-
-# Ingest from local ZIP files
-companies_house_abm ingest --zip-dir ./zips/ --output accounts.parquet
-
-# Fetch public UK economic data for ABM calibration
-companies_house_abm fetch-data --output ./data/
-
-# Fetch specific sources
-companies_house_abm fetch-data --source ons --source boe
-
-# Fetch data and write a calibrated model config
-companies_house_abm fetch-data --calibrate --output ./calibrated/
+# Write a model config calibrated to current UK data
+companies_house_abm calibrate --output ./calibrated.yml
 
 # Launch the deprecated FastAPI economy simulator web application
 companies_house_abm serve

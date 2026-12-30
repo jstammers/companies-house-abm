@@ -32,32 +32,40 @@ print(companies_house_abm.__version__)
 
 ### Command Line Interface
 
-Companies House ABM provides a command-line interface with the following commands:
+Each package has its own command: `companies-house` for company accounts, `ukd` for
+UK economic data, and `companies_house_abm` for the model.
 
 #### Ingest XBRL data
 
 ```bash
 # Stream all available data from the Companies House API
-companies_house_abm ingest --output accounts.parquet
+companies-house ingest --output accounts.parquet
 
 # Ingest from local ZIP files
-companies_house_abm ingest --zip-dir ./zips/ --output accounts.parquet
+companies-house ingest --zip-dir ./zips/ --output accounts.parquet
 
 # Stream data from a specific start date
-companies_house_abm ingest --start-date 2024-01-01 --output accounts.parquet
+companies-house ingest --start-date 2024-01-01 --output accounts.parquet
 ```
 
-#### Fetch calibration data
+#### Fetch UK economic data
 
-Download publicly available UK economic data from ONS, Bank of England, and HMRC
-to calibrate the ABM parameters:
+Save publicly available data from ONS, Bank of England, HMRC, HM Land Registry and
+Companies House:
 
 ```bash
 # Fetch all sources and save to ./data/
-companies_house_abm fetch-data
+ukd fetch-data
 
 # Fetch only ONS and Bank of England data
-companies_house_abm fetch-data --source ons --source boe
+ukd fetch-data --source ons --source boe
+```
+
+#### Calibrate the model
+
+```bash
+# Write a model config calibrated to current UK data
+companies_house_abm calibrate --output ./calibrated.yml
 
 # Say hello
 companies_house_abm hello World
@@ -87,8 +95,6 @@ marimo edit notebooks/firm_data_analysis.py
 # Individual agent explorers
 marimo edit notebooks/firm_agent.py
 marimo edit notebooks/ecosystem.py
-# Fetch all data and write a calibrated model config
-companies_house_abm fetch-data --calibrate --output ./calibrated/
 ```
 
 #### Launch the deprecated FastAPI web application

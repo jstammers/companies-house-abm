@@ -24,7 +24,6 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "companies-house[xbrl,analysis]",
     "fastapi>=0.115.0",
     "marimo>=0.10.0",
     "matplotlib>=3.8.0",
@@ -48,5 +47,4 @@ companies_house_abm = "companies_house_abm.cli:app"
 packages = ["src/companies_house_abm"]
 
 [tool.uv.sources]
-companies-house = { workspace = true }
 uk-data = { workspace = true }

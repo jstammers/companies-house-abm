@@ -20,7 +20,6 @@ import pytest
 
 from companies_house_abm.abm.config import ModelConfig
 from companies_house_abm.calibration.from_data import calibrate_model
-from companies_house_abm.calibration.input_output import fetch_input_output_table
 from uk_data.adapters.boe import _FALLBACK_BANK_RATE, _build_iadb_url, _parse_iadb_csv
 from uk_data.adapters.hmrc import (
     compute_income_tax,
@@ -241,38 +240,6 @@ class TestOnsTenureDistributionIntegration:
         dist = fetch_tenure_distribution()
         for k, v in dist.items():
             assert v > 0.0, f"Tenure share for {k!r} is not positive"
-
-
-class TestOnsInputOutputTableIntegration:
-    """fetch_input_output_table() — static coefficients enriched by live GVA."""
-
-    def test_returns_expected_keys(self) -> None:
-
-        result = fetch_input_output_table()
-        assert "sectors" in result
-        assert "use_coefficients" in result
-        assert "final_demand_shares" in result
-        assert "sector_sic_mapping" in result
-
-    def test_has_thirteen_sectors(self) -> None:
-
-        result = fetch_input_output_table()
-        assert len(result["sectors"]) == 13
-
-    def test_final_demand_shares_sum_to_one(self) -> None:
-
-        result = fetch_input_output_table()
-        total = sum(result["final_demand_shares"].values())
-        assert total == pytest.approx(1.0, abs=1e-6)
-
-    def test_use_coefficients_between_zero_and_one(self) -> None:
-
-        result = fetch_input_output_table()
-        for sector, row in result["use_coefficients"].items():
-            for supplier, coef in row.items():
-                assert 0.0 <= coef <= 1.0, (
-                    f"use_coefficient[{sector!r}][{supplier!r}] = {coef} out of [0,1]"
-                )
 
 
 # ---------------------------------------------------------------------------

@@ -9,7 +9,7 @@ longer re-exported here — they are implementation details of the ABM
 calibration layer, not part of the canonical client API.
 """
 
-# HistoricalAdapter: see companies_house_abm.calibration.historical (ABM orchestration)
+# HistoricalAdapter: see uk_data.workflows.historical (orchestration)
 
 from uk_data.adapters.base import AdapterProtocol, BaseAdapter
 from uk_data.adapters.boe import BoEAdapter

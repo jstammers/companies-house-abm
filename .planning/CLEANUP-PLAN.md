@@ -1,6 +1,6 @@
 # Codebase Cleanup & API Simplification Plan
 
-Status: proposal · Author: Claude · Date: 2026-07-17
+Status: implemented, except moving the remaining `cli.py` output helpers (Phase E.2) · Author: Claude · Date: 2026-07-17
 
 ## 1. Goal
 

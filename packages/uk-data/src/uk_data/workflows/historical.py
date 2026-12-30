@@ -1,12 +1,10 @@
-"""Historical quarterly simulation adapter for the UK economy ABM.
+"""Historical quarterly series as :class:`~uk_data.models.TimeSeries`.
 
 :class:`HistoricalAdapter` coordinates the low-level quarterly fetchers in
 :mod:`uk_data.adapters.historical_quarterly` to return a
 :class:`~uk_data.models.TimeSeries` for any supported historical series.
 
-This module lives in ``companies_house_abm`` because it performs domain-level
-aggregation specific to the ABM simulation window, not raw data retrieval from
-a single external source.
+It combines several sources, so it is a workflow and not a source adapter.
 """
 
 from __future__ import annotations
@@ -20,7 +18,7 @@ from uk_data.models import series_from_observations
 
 
 class HistoricalAdapter:
-    """Orchestration adapter for historical quarterly simulation data.
+    """Orchestration adapter for historical quarterly data.
 
     Coordinates the low-level quarterly fetchers in
     :mod:`uk_data.adapters.historical_quarterly` to return a
@@ -37,7 +35,7 @@ class HistoricalAdapter:
 
     Example::
 
-        >>> from companies_house_abm.calibration.historical import HistoricalAdapter
+        >>> from uk_data.workflows.historical import HistoricalAdapter
         >>> adapter = HistoricalAdapter()
         >>> ts = adapter.fetch_series("bank_rate", start="2020Q1", end="2020Q4")
         >>> ts.source
@@ -49,7 +47,7 @@ class HistoricalAdapter:
         return list(_HISTORICAL_SERIES_IDS)
 
     def fetch_series(self, series_id: str, **kwargs: object):  # type: ignore[return]
-        """Fetch a historical time series for the simulation window.
+        """Fetch a historical quarterly time series.
 
         Args:
             series_id: One of the supported series IDs returned by

@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path  # noqa: TC003 -- Typer inspects annotations at runtime
+from pathlib import Path
 from typing import Annotated
 
 import typer
 
 from uk_data.client import UKDataClient
+from uk_data.workflows.snapshot import SNAPSHOT_SOURCES
 
 app = typer.Typer(
     name="ukd",
@@ -37,6 +38,42 @@ def sources() -> None:
     for src in client.list_sources():
         series_str = ", ".join(src.series) if src.series else "(none)"
         typer.echo(f"{src.name}: {series_str}")
+
+
+@app.command(name="fetch-data")
+def fetch_data(
+    output: Annotated[
+        Path,
+        typer.Option("--output", "-o", help="Directory to write data files to."),
+    ] = Path("data"),
+    sources: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--source",
+            "-s",
+            help=(
+                f"Source to fetch: {', '.join(SNAPSHOT_SOURCES)}, or all. "
+                "May be repeated. Defaults to all."
+            ),
+        ),
+    ] = None,
+) -> None:
+    """Save a snapshot of UK public data to local files."""
+    requested = set(sources or ["all"])
+    unknown = requested - set(SNAPSHOT_SOURCES) - {"all"}
+    if unknown:
+        raise typer.BadParameter(
+            f"unknown source: {', '.join(sorted(unknown))}", param_hint="--source"
+        )
+
+    output.mkdir(parents=True, exist_ok=True)
+    typer.echo(f"Writing data to {output}/")
+    for name, (description, save) in SNAPSHOT_SOURCES.items():
+        if "all" in requested or name in requested:
+            typer.echo(f"Fetching {description}...")
+            for line in save(output):
+                typer.echo(f"  {line}")
+    typer.echo("Done.")
 
 
 @app.command(name="get-series")

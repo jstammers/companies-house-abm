@@ -117,7 +117,7 @@ deprecated while the project transitions toward Mesa-native simulation tooling.
 ```python
 from companies_house_abm.abm import Simulation, load_config
 
-config = load_config("config/model_parameters.yml")
+config = load_config()  # reads config/model_parameters.yml
 sim = Simulation(config)
 sim.run()
 ```

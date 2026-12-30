@@ -9,7 +9,9 @@ from typing import Any
 
 import yaml
 
-_DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[3] / "config"
+# The repository root. An installed wheel has no such folder, so load_config()
+# then falls back to the dataclass defaults, which tests keep equal to the file.
+_DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[5] / "config"
 
 
 @dataclass(frozen=True)
@@ -119,7 +121,7 @@ class TaylorRuleConfig:
     inflation_coefficient: float = 1.5
     output_gap_coefficient: float = 0.5
     interest_rate_smoothing: float = 0.8
-    lower_bound: float = 0.02
+    lower_bound: float = 0.001
     upper_bound: float = 0.15
 
 
@@ -358,9 +360,8 @@ def load_config(path: Path | None = None) -> ModelConfig:
     """Load model configuration from a YAML file.
 
     Args:
-        path: Path to a YAML config file.  When *None* the default
-              ``config/model_parameters.yml`` shipped with the package is
-              used.
+        path: Path to a YAML config file.  When *None* the repository's
+              ``config/model_parameters.yml`` is used.
 
     Returns:
         A fully-populated :class:`ModelConfig` instance.

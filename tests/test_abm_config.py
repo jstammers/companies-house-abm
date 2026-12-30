@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 from companies_house_abm.abm.config import (
+    _DEFAULT_CONFIG_PATH,
     BankBehaviorConfig,
     BankConfig,
     CreditMarketConfig,
@@ -144,6 +145,11 @@ class TestLoadConfig:
         assert cfg.banks.count == 10
         assert cfg.taylor_rule.inflation_target == 0.02
         assert cfg.fiscal_rule.spending_gdp_ratio == 0.40
+
+    def test_default_file_matches_dataclass_defaults(self):
+        path = _DEFAULT_CONFIG_PATH / "model_parameters.yml"
+        assert path.exists()
+        assert load_config() == load_config(path) == ModelConfig()
 
     def test_load_custom_config(self, tmp_path: Path):
         custom = {

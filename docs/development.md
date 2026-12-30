@@ -62,11 +62,11 @@ ty rule overrides for Polars stubs, optional deps, and dynamic patterns:
 - `invalid-assignment`: ignored
 - `invalid-argument-type`: warn
 - `not-subscriptable`: ignored
-- `unresolved-attribute`: warn
-- `invalid-return-type`: warn
-- `invalid-method-override`: warn (io.RawIOBase stub mismatch for `_TailBuffer`)
-- `unresolved-import`: warn (Rust extension not built in dev by default)
-- `unresolved-import` fully ignored for
+- `missing-attribute`: warn
+- `invalid-explicit-return`: warn
+- `incompatible-method-override`: warn (io.RawIOBase stub mismatch for `_TailBuffer`)
+- `import-not-found`: warn (Rust extension not built in dev by default)
+- `import-not-found` fully ignored for
   `packages/companies-house/src/companies_house/ingest/pdf.py` (optional deps)
 
 ### pyproject.toml TOML Structure Gotcha

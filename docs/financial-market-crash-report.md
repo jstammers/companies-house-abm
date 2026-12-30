@@ -1,7 +1,9 @@
 # Financial Market Crash Model — Validation Report
 
-**Status:** Phase 1 implemented and validated (core M1-M8, standalone daily
-engine). Phases 0, 2-5 not implemented — see [Scope](#scope-of-this-pass).
+**Status:** Phase 1 implemented (core M1-M8, standalone daily engine), but it
+**does not meet its exit criterion**: shocks barely reach prices, so the
+procyclical-haircut amplifier (M2) is never exercised. Phases 0, 2-5 not
+implemented — see [Scope](#scope-of-this-pass).
 **Companion documents:** [`financial-market-crash.md`](financial-market-crash.md)
 (design plan this implements) · [`financial-market-crash-results.json`](financial-market-crash-results.json)
 (raw numbers behind every figure quoted below).
@@ -152,7 +154,7 @@ fatter tails than a single volatility regime would.
 | Diagnostic | Target | Result | Verdict |
 |---|---|---|---|
 | Leverage is procyclical | corr(aggregate leverage, price) > 0 | **+0.37** | ✓ correct sign, moderate — directionally consistent with the FINRA margin-debt pattern the design doc cites, though not fitted to the FINRA series itself |
-| Margin calls are rare in calm regimes | low frequency | **134 calls / 1,500 days** across 200 investors (≈ 0.09/investor/year) | ✓ plausible |
+| Margin calls are rare in calm regimes | low frequency | **134 calls / 1,500 days** across 200 investors (≈ 0.11/investor/year) | ✓ plausible |
 | No defaults in the calm baseline | 0 | **0** | ✓ |
 
 ### Tier 3 — the M2 counterfactual (does the amplifier do the work?)
@@ -160,47 +162,80 @@ fatter tails than a single volatility regime would.
 The design doc's key internal check (§7): *"without procyclical haircuts
 (M2 off), the crash should be materially smaller."* Two shock scenarios
 were run with `procyclical_haircuts` on and off, holding the random seed
-and shock fixed:
+and shock fixed. The drawdown is measured over the whole 400-day run, not
+just after the shock:
 
 | Scenario | Shock | Max drawdown, M2 on | Max drawdown, M2 off | Amplification ratio |
 |---|---|---|---|---|
 | "LDI-shaped" (gilt-class assets only, -12%, target leverage 5×) | day 150 | **-24.17%** | **-24.10%** | **1.003** |
 | "COVID-shaped" (all assets, -25%, target leverage 3.5×) | day 150 | **-6.29%** | **-6.29%** | **1.000** |
 
-**This counterfactual fails at the current calibration: procyclical
-haircuts make essentially no difference.** Digging into why is itself a
-useful result. A margin call fires when either the leverage cap
-(`leverage > target_leverage × margin_call_multiple`, fixed at 1.15×) or the
-collateral/haircut constraint (`net_debt > Σ(1-haircut)×holdings×price`) is
-breached. At target leverage 5× with `haircut_max = 0.5`, the collateral
-constraint only starts to bind once realised volatility exceeds roughly
-16.7%/day (`0.5 = 3.0 × vol`) — far above anything the shocks in this run
-produce. In practice, **the fixed leverage cap is the only constraint that
-ever binds**, so turning the haircut off changes almost nothing.
+**This counterfactual fails, and the drawdowns above are not responses to the
+shock.** In the 40 trading days after the shock neither run has a single
+margin call. The LDI-shaped run has about 12.8 a day *before* the shock, and
+its −24% drawdown is a slow drift that appears with no shock at all.
 
-This reproduces, in miniature, exactly the critique the design doc opens
-with (§1, point 1): *"with a fixed leverage limit... the amplification is
-bounded and roughly linear... procyclical margin is the amplifier, not
-leverage per se."* The current Phase 1 calibration has accidentally built
-the naive mechanism the design doc warns against, alongside the intended
-one, and the naive one is dominating. **Recommended fix for a future
-calibration pass:** loosen `margin_call_multiple` (e.g. to 2-3×) or tighten
-`var_multiplier` so that realistic stress-level volatility pushes haircuts
-into the binding range before the fixed leverage cap does — i.e.
-deliberately make procyclical haircuts, not the leverage cap, the load-bearing
-constraint, then re-run this counterfactual.
+Repeating each scenario over eight seeds (`seed_robustness` in the results
+file; 300 days, shock on day 150) shows that this is general:
+
+| Scenario and variant | Median price fall, 40 days after shock (M2 on / off) | Seeds with any margin call in that window (M2 on / off) |
+|---|---|---|
+| LDI-shaped, as shipped | -0.01% / -0.01% | 1 of 8 / 1 of 8 |
+| LDI-shaped, `margin_call_multiple = 3` | -0.7% / -0.7% | 0 of 8 / 0 of 8 |
+| LDI-shaped, `volatility_floor = 1%` | -0.01% / -0.03% | 1 of 8 / 2 of 8 |
+| COVID-shaped, as shipped | -1.2% / -1.2% | 0 of 8 / 0 of 8 |
+| COVID-shaped, `margin_call_multiple = 3` | -1.6% / -1.6% | 0 of 8 / 0 of 8 |
+| COVID-shaped, `volatility_floor = 1%` | -10.4% / -10.4% | 2 of 8 / 2 of 8 |
+
+**The cause is that fundamental shocks barely reach prices.** Price impact
+(M4) scales with the asset's own realised volatility, and realised volatility
+comes only from past price moves. In quiet markets it sits near its 0.1%/day
+floor, so even heavy order flow moves the price very little: a 25% fall in
+every asset's fundamental value lowers the index by about 1.2% over 40 days.
+The baseline shows the same thing: the index moves 0.06% a day while its
+fundamentals move about 0.75%. Without a price fall there are no losses, no
+margin calls and no rise in volatility, so haircuts have nothing to react to.
+As shipped, they stay at their 5% minimum throughout the 40 days after the
+shock in 14 of the 16 runs; the other two had already collapsed beforehand.
+
+Two further points matter for the fix:
+
+- **Even if prices moved, haircuts would bind late.** A haircut binds once it
+  exceeds one divided by leverage: 20% at 5× and about 29% at 3.5×. With
+  `var_multiplier = 3` that needs realised volatility of roughly 6.7%/day and
+  9.5%/day.
+- **A haircut breach does not force enough selling.** `forced_orders` only
+  sells back to `target_leverage`. An investor who breaches the collateral
+  constraint while below that target sells nothing.
+
+**This is a gap in the design, not only a calibration problem.** An earlier
+version of this report recommended loosening `margin_call_multiple` or
+tightening `var_multiplier`. The table shows that loosening the first does not
+help. Raising the volatility floor lets the larger shock through but adds no
+haircut amplification. The next step is to change how news reaches prices, so
+that a shock moves the price without relying on recent volatility, and then
+re-run this counterfactual across seeds.
+
+### Seed dependence
+
+The LDI-shaped scenario's 5× target leverage is unstable on its own. With **no
+shock applied**, 52 to 199 of the 200 investors default before day 150 in four
+of eight seeds. The seed used in the table above (7) is one of the four calm
+ones. Results from single-seed runs at that leverage should not be read as
+representative. The COVID-shaped scenario, at 3.5×, has no defaults in any
+no-shock seed.
 
 ### Verdict: how well does Phase 1 reproduce historic crash dynamics?
 
 **Partially, and unevenly.** The model reproduces some qualitative
 signatures of real crashes purely from the core mechanisms — fat tails,
-volatility clustering, procyclical leverage that rises in calm periods and
-would fall in a stress episode, margin calls concentrated around shocks
-rather than spread evenly. It does **not** yet demonstrate that its
-headline amplifier (procyclical haircuts) is doing more work than a naive
-fixed leverage cap would, which is the specific mechanism the literature
-review identifies as separating a realistic crash model from a
-toy one. And because M9-M13 (variation margin, redemptions, rollover risk,
+volatility clustering, and leverage that is procyclical in the calm baseline.
+It does **not** reproduce a crash in response to a shock: prices hardly move,
+margin calls do not cluster around the shock, and its headline amplifier
+(procyclical haircuts) has no measurable effect. That amplifier is the
+specific mechanism the literature review identifies as separating a realistic
+crash model from a toy one, so the Phase 1 exit criterion in the design doc is
+not met. And because M9-M13 (variation margin, redemptions, rollover risk,
 heterogeneous beliefs, central-bank backstop) are not implemented, the
 "LDI-shaped" and "COVID-shaped" scenarios above are only shaped like those
 episodes in the size and timing of the shock — they do not model the
@@ -244,7 +279,8 @@ The direction of every one of these is what the mechanisms would predict:
 concentrating exposure in fewer, more correlated, more leveraged names
 removes the diversification that dampens shocks in the baseline, so the
 same class of fundamental shocks that the baseline absorbs produces mass
-insolvency here. The **89% default rate is an artefact of a deliberately
+insolvency here. The result is not specific to this seed: across eight other
+seeds, 168 to 181 of the 200 investors default. The **89% default rate is an artefact of a deliberately
 extreme, illustrative parameterisation** (a 750-day run with no
 diversification and a leverage tail reaching 7-8×) — it is a demonstration
 that the mechanism *can* produce systemic fragility under concentration,
@@ -285,16 +321,19 @@ not a prediction that 89% of leveraged AI-stock investors will default.
   for the relevant names (FINRA margin statistics, 13F/N-PORT holdings data
   — sources already catalogued in §6 of the design doc); (2) the redemption
   channel (M10) calibrated to passive/ETF flow data rather than open-ended
-  bond funds; (3) the circular-financing mechanism above; (4) the M2
-  recalibration fix from the previous section, since an uncalibrated
-  haircut amplifier undermines any crash-depth conclusion drawn from this
+  bond funds; (3) the circular-financing mechanism above; (4) the
+  price-response fix from the previous section, since a market that barely
+  reacts to news undermines any crash-depth conclusion drawn from this
   model as much here as in the UK scenarios.
 
 ## Limitations and recommended next steps
 
-- **Fix the M2/leverage-cap calibration** (above) before trusting any
-  drawdown-depth comparison from this model, including the AI-concentration
-  numbers.
+- **Fix how shocks reach prices** (above) before trusting any drawdown-depth
+  comparison from this model, including the AI-concentration numbers, and
+  before starting Phase 2. Then make haircut breaches force enough selling,
+  and re-run the M2 counterfactual.
+- **Report every scenario across several seeds.** The shock tables and the
+  AI-concentration table above each come from one seed.
 - **The return-autocorrelation failure** (ACF(1) = 0.42 vs. a target near
   zero) should be resolved before using this model for anything that
   depends on short-horizon return dynamics; the likely fix is decoupling
@@ -306,7 +345,8 @@ not a prediction that 89% of leveraged AI-stock investors will default.
   extraction) and the wider §6 data-sourcing plan remain undone.
 - **M9-M15 are not implemented.** In particular, M10 (redemptions) is the
   single highest-priority addition for both the March-2020 replication the
-  design doc targets and the AI-concentration application above.
+  design doc targets and the AI-concentration application above, once the
+  price response is fixed.
 - **Aggregational Gaussianity** (Tier 1's fifth stylised fact) was not
   evaluated this pass.
 - **Coupling to the real-economy model (Phase 4)** and the central-bank

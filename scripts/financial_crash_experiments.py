@@ -17,6 +17,10 @@ real (not hand-picked) numbers used in the accompanying report:
                           highly correlated, high-leverage-tail assets,
                           standing in for a market dominated by a handful of
                           AI-related mega-caps.
+5. ``seed_robustness`` — the two shock scenarios (plus the no-shock control
+                          and two parameter variants) and the
+                          AI-concentration default count across eight seeds,
+                          because scenarios 2-4 each use a single seed.
 
 Usage::
 
@@ -27,6 +31,8 @@ from __future__ import annotations
 
 import json
 import sys
+from concurrent.futures import ProcessPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -162,6 +168,100 @@ def run_shock_scenario(
     }
 
 
+@dataclass(frozen=True)
+class _Variant:
+    """One arm of the seed-robustness check."""
+
+    shock: bool = True
+    procyclical: bool = True
+    margin_call_multiple: float = 1.15
+    volatility_floor: float = 0.001
+
+
+ROBUSTNESS_SEEDS = tuple(range(7, 15))
+ROBUSTNESS_SHOCK_DAY = 150
+ROBUSTNESS_WINDOW = 40
+# scenario -> (shock magnitude, mean target leverage, shocked classes)
+ROBUSTNESS_SCENARIOS: dict[str, tuple[float, float, tuple[str, ...] | None]] = {
+    "ldi_shock": (0.12, 5.0, ("gilt",)),
+    "covid_shock": (0.25, 3.5, None),
+}
+ROBUSTNESS_VARIANTS = {
+    "no_shock": _Variant(shock=False),
+    "shipped_m2_on": _Variant(),
+    "shipped_m2_off": _Variant(procyclical=False),
+    "loose_margin_call_m2_on": _Variant(margin_call_multiple=3.0),
+    "loose_margin_call_m2_off": _Variant(margin_call_multiple=3.0, procyclical=False),
+    "high_vol_floor_m2_on": _Variant(volatility_floor=0.01),
+    "high_vol_floor_m2_off": _Variant(volatility_floor=0.01, procyclical=False),
+}
+
+
+def _robustness_run(job: tuple[str, str, int]) -> dict:
+    """Run one (scenario, variant, seed) arm; top-level so it can be pickled."""
+    scenario, variant_name, seed = job
+    magnitude, leverage, classes = ROBUSTNESS_SCENARIOS[scenario]
+    variant = ROBUSTNESS_VARIANTS[variant_name]
+    days, shock_day = 300, ROBUSTNESS_SHOCK_DAY
+    cfg = FinancialMarketConfig(
+        days=days,
+        seed=seed,
+        assets=RiskyAssetConfig(count=8, volatility_floor=variant.volatility_floor),
+        investors=InvestorConfig(count=200, target_leverage_mean=leverage),
+        margin=MarginConfig(
+            procyclical_haircuts=variant.procyclical,
+            margin_call_multiple=variant.margin_call_multiple,
+        ),
+    )
+    sim = FinancialSimulation.from_config(cfg)
+    prices, margin_calls, defaults = [], [], []
+    for day in range(days):
+        if variant.shock and day == shock_day:
+            for asset in sim.assets:
+                if classes is None or asset.asset_class in classes:
+                    asset.fundamental_value *= 1.0 - magnitude
+        sim.step()
+        prices.append(float(np.mean(sim.latest_record.prices)))
+        margin_calls.append(sim.latest_record.n_margin_calls)
+        defaults.append(sim.latest_record.n_defaults)
+    window = slice(shock_day, shock_day + ROBUSTNESS_WINDOW)
+    return {
+        "price_fall_after_shock": min(prices[window]) / prices[shock_day - 1] - 1.0,
+        "margin_calls_after_shock": int(sum(margin_calls[window])),
+        "defaults_before_shock": int(sum(defaults[:shock_day])),
+        "defaults_total": int(sum(defaults)),
+    }
+
+
+def _ai_defaults(seed: int) -> int:
+    return run_ai_concentration_scenario(seed=seed)["total_defaults"]
+
+
+def run_seed_robustness(workers: int = 4) -> dict:
+    """Repeat the shock scenarios across seeds, listing one value per seed."""
+    jobs = [
+        (scenario, variant, seed)
+        for scenario in ROBUSTNESS_SCENARIOS
+        for variant in ROBUSTNESS_VARIANTS
+        for seed in ROBUSTNESS_SEEDS
+    ]
+    with ProcessPoolExecutor(workers) as pool:
+        runs = dict(zip(jobs, pool.map(_robustness_run, jobs), strict=True))
+        ai_defaults = list(pool.map(_ai_defaults, ROBUSTNESS_SEEDS))
+    summary: dict = {"seeds": list(ROBUSTNESS_SEEDS)}
+    for scenario in ROBUSTNESS_SCENARIOS:
+        summary[scenario] = {}
+        for variant in ROBUSTNESS_VARIANTS:
+            per_seed = [runs[scenario, variant, seed] for seed in ROBUSTNESS_SEEDS]
+            arm: dict = {key: [run[key] for run in per_seed] for key in per_seed[0]}
+            arm["median_price_fall_after_shock"] = float(
+                np.median(arm["price_fall_after_shock"])
+            )
+            summary[scenario][variant] = arm
+    summary["ai_concentration_total_defaults"] = ai_defaults
+    return summary
+
+
 def run_ai_concentration_scenario(days: int = 750, seed: int = 99) -> dict:
     """Illustrative (not calibrated) scenario: a small number of highly
     correlated, high-leverage-tail assets standing in for a market dominated
@@ -228,7 +328,10 @@ def main() -> None:
     print("Running illustrative AI-concentration scenario...")
     results["ai_concentration"] = run_ai_concentration_scenario()
 
-    OUTPUT_PATH.write_text(json.dumps(results, indent=2, default=str))
+    print("Running seed-robustness check (8 seeds per arm)...")
+    results["seed_robustness"] = run_seed_robustness()
+
+    OUTPUT_PATH.write_text(json.dumps(results, indent=2, default=str) + "\n")
     print(f"Wrote {OUTPUT_PATH}")
     print(json.dumps(results, indent=2, default=str))
 

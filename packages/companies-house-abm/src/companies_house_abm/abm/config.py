@@ -441,14 +441,36 @@ def load_config(path: Path | None = None) -> ModelConfig:
     )
 
 
+#: Where :func:`load_config` looks for each :class:`ModelConfig` section.
+_YAML_PATHS: dict[str, tuple[str, ...]] = {
+    "simulation": ("simulation",),
+    "firms": ("agents", "firms"),
+    "households": ("agents", "households"),
+    "banks": ("agents", "banks"),
+    "properties": ("agents", "properties"),
+    "firm_behavior": ("behavior", "firms"),
+    "household_behavior": ("behavior", "households"),
+    "bank_behavior": ("behavior", "banks"),
+    "mortgage": ("behavior", "banks", "mortgage"),
+    "goods_market": ("markets", "goods"),
+    "labor_market": ("markets", "labor"),
+    "credit_market": ("markets", "credit"),
+    "housing_market": ("markets", "housing"),
+    "taylor_rule": ("policy", "central_bank", "taylor_rule"),
+    "fiscal_rule": ("policy", "government", "fiscal_rule"),
+    "transfers": ("policy", "government", "transfers"),
+    "financial_market": ("financial",),
+}
+
+
 def config_to_dict(config: ModelConfig) -> dict[str, Any]:
-    """Recursively convert a :class:`ModelConfig` to a plain, YAML-safe dict.
+    """Convert a :class:`ModelConfig` to the YAML layout :func:`load_config` reads.
 
     Nested config dataclasses become nested dicts and tuples become lists, so
-    the result round-trips cleanly through :func:`yaml.dump`.
+    saving a config and loading it again gives back the same config.
     """
 
-    def _convert(obj: object) -> object:
+    def _convert(obj: object) -> Any:
         if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
             return {
                 f.name: _convert(getattr(obj, f.name)) for f in dataclasses.fields(obj)
@@ -457,9 +479,13 @@ def config_to_dict(config: ModelConfig) -> dict[str, Any]:
             return list(obj)
         return obj
 
-    return {
-        f.name: _convert(getattr(config, f.name)) for f in dataclasses.fields(config)
-    }
+    result: dict[str, Any] = {}
+    for f in dataclasses.fields(config):
+        node = result
+        for key in _YAML_PATHS[f.name]:
+            node = node.setdefault(key, {})
+        node.update(_convert(getattr(config, f.name)))
+    return result
 
 
 def save_config(config: ModelConfig, path: Path) -> None:

@@ -19,6 +19,7 @@ from companies_house_abm.abm.agents.investor import LeveragedInvestor
 from companies_house_abm.abm.assets.security import RiskyAsset
 from companies_house_abm.abm.config import FinancialMarketConfig
 from companies_house_abm.abm.markets.asset_market import AssetMarket
+from companies_house_abm.abm.markets.funding import compute_haircuts
 
 
 @dataclass
@@ -29,6 +30,7 @@ class DailyRecord:
     mean_return: float = 0.0
     mean_volatility: float = 0.0
     mean_haircut: float = 0.0
+    mean_dislocation: float = 0.0  # log(price / fundamental); < 0 = fire-sale discount
     aggregate_leverage: float = 0.0
     n_margin_calls: int = 0
     n_defaults: int = 0
@@ -98,6 +100,16 @@ class FinancialSimulation(Model):
         cfg = self.config
         rng = self.rng
         n_assets = cfg.assets.count
+        # Haircut lenders ask at normal volatility; leverage targets refer to it
+        normal_haircut = float(
+            compute_haircuts(
+                np.array([cfg.assets.fundamental_vol]),
+                cfg.margin.var_multiplier,
+                cfg.margin.haircut_min,
+                cfg.margin.haircut_max,
+                cfg.margin.procyclical_haircuts,
+            )[0]
+        )
 
         self.assets = [
             RiskyAsset(
@@ -108,7 +120,7 @@ class FinancialSimulation(Model):
                 previous_price=cfg.assets.initial_price,
                 daily_volume=cfg.assets.initial_daily_volume,
                 realised_volatility=cfg.assets.fundamental_vol,
-                haircut=cfg.margin.haircut_min,
+                haircut=normal_haircut,
             )
             for i in range(n_assets)
         ]
@@ -160,6 +172,7 @@ class FinancialSimulation(Model):
                 basket=basket,
                 target_leverage=float(target_leverages[i]),
                 rebalancing_speed=cfg.investors.rebalancing_speed,
+                normal_haircut=normal_haircut,
                 config=cfg.investors,
             )
             self._seed_portfolio(inv, rng)
@@ -216,6 +229,7 @@ class FinancialSimulation(Model):
             mean_return=state["mean_return"],
             mean_volatility=state["mean_volatility"],
             mean_haircut=state["mean_haircut"],
+            mean_dislocation=state["mean_dislocation"],
             aggregate_leverage=state["aggregate_leverage"],
             n_margin_calls=state["n_margin_calls"],
             n_defaults=state["n_defaults"],

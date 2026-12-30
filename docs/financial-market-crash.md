@@ -376,6 +376,13 @@ margin_debt ≤ Σ_a (1 − haircut[a]) × holdings[a] × price[a]
 | **M7** | **Overlapping portfolios** | ≥5 assets, agents hold heterogeneous but overlapping baskets; sales in one asset mark down others' portfolios | Caccioli et al. (2014); Greenwood et al. (2015) |
 | **M8** | Insolvency and resolution | Equity ≤ 0 → default; lender takes collateral and liquidates it into the market (a second wave of selling); lender records the loss against capital | Eisenberg & Noe (2001); Shleifer & Vishny (2011) |
 
+**As implemented (Phase 1).** Three points refine the table above; the
+[validation report](financial-market-crash-report.md) explains why. News moves
+prices one-for-one, and M4 applies only to order flow, as a deviation from
+fundamental value. The square-root law applies to accumulated undigested flow,
+with a fast and a slow decay in place of a permanent component. Investors'
+leverage targets scale with 1 / haircut, so M2 drives M3 directly.
+
 **Extensions (add in the stated priority order):**
 
 | ID | Mechanism | Why it is needed | Target episode |
@@ -442,7 +449,7 @@ class MarginConfig:
     haircut_max: float = 0.50
     var_confidence: float = 0.99
     var_lookback: int = 60                  # days
-    var_multiplier: float = 3.0
+    var_multiplier: float = 7.4             # 99% VaR, 10-day close-out
     max_liquidation_rate: float = 0.25      # of position per step
     margin_call_grace_periods: int = 1
 

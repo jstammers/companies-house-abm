@@ -37,6 +37,7 @@ class AssetMarket(BaseMarket):
         self.dealer: Dealer | None = None
         self._day = 0
         self._last_state: dict = {}
+        self._haircuts_frozen = False
 
     def set_agents(
         self,
@@ -76,7 +77,11 @@ class AssetMarket(BaseMarket):
     # ------------------------------------------------------------------
 
     def _update_fundamentals(self, rng: Generator) -> None:
-        """Step 1: exogenous news — common factor + idiosyncratic shocks."""
+        """Step 1: exogenous news — common factor + idiosyncratic shocks.
+
+        Any shock applied directly to ``fundamental_value`` between steps is
+        priced in at the same point as this news.
+        """
         cfg = self._config.assets
         common_shock = rng.normal(0.0, cfg.fundamental_vol) * np.sqrt(
             cfg.common_factor_share
@@ -89,8 +94,18 @@ class AssetMarket(BaseMarket):
             asset.fundamental_value *= 1.0 + drift
             asset.fundamental_value = max(asset.fundamental_value, 1e-6)
 
+    def freeze_haircuts(self) -> None:
+        """Hold haircuts at their current level from now on.
+
+        Used for the M2 counterfactual: two runs share one history up to a
+        shock, then only one of them lets haircuts respond to it.
+        """
+        self._haircuts_frozen = True
+
     def _update_haircuts(self) -> None:
         """Step 3: lenders set procyclical haircuts (M2)."""
+        if self._haircuts_frozen:
+            return
         cfg = self._config.margin
         vol = self._volatility()
         haircuts = compute_haircuts(
@@ -103,34 +118,24 @@ class AssetMarket(BaseMarket):
         for asset, h in zip(self.assets, haircuts, strict=True):
             asset.haircut = float(h)
 
-    def _apply_impact(self, unabsorbed: np.ndarray) -> None:
-        """Step 9: square-root-law price impact, split permanent/transient."""
+    def _digest_flow(self) -> None:
+        """Slow capital and dealers work off part of past order flow (M5)."""
         cfg = self._config.liquidity
-        vol = self._volatility()
-        adv = self._adv()
-        for i, asset in enumerate(self.assets):
-            flow = unabsorbed[i]
-            if flow == 0.0 or adv[i] <= 0:
-                continue
-            impact_pct = (
-                cfg.impact_coefficient
-                * max(vol[i], 1e-6)
-                * np.sign(flow)
-                * np.sqrt(abs(flow) / adv[i])
-            )
-            permanent_pct = cfg.permanent_impact_share * impact_pct
-            transient_pct = (1.0 - cfg.permanent_impact_share) * impact_pct
+        for asset in self.assets:
+            asset.digest_flow(cfg.resiliency, cfg.slow_resiliency)
 
-            # Strip out yesterday's transient contribution, decay it, apply
-            # the permanent move, then re-add the (decayed + new) transient
-            # overlay — giving the reversal dynamic reported by Coval &
-            # Stafford (2007).
-            asset.price -= asset.transient_impact
-            asset.transient_impact *= 1.0 - cfg.resiliency
-            asset.transient_impact += transient_pct * max(asset.price, 1e-6)
-            asset.price *= 1.0 + permanent_pct
-            asset.price += asset.transient_impact
-            asset.price = max(asset.price, 0.01)
+    def _reprice(self) -> None:
+        """Set prices from fundamentals and undigested order flow (M4)."""
+        cfg = self._config.liquidity
+        for asset in self.assets:
+            asset.reprice(cfg.impact_coefficient, cfg.persistent_impact_share)
+
+    def _execute(self, net_flow: np.ndarray) -> None:
+        """Steps 8-9: dealers absorb what they can; the rest moves prices."""
+        unabsorbed = net_flow - self._dealer.absorb(net_flow)
+        for asset, flow in zip(self.assets, unabsorbed, strict=True):
+            asset.add_flow(float(flow))
+        self._reprice()
 
     def _collect_orders(
         self,
@@ -158,8 +163,10 @@ class AssetMarket(BaseMarket):
             else:
                 orders[i] = inv.desired_orders(
                     prices,
+                    haircuts,
                     mispricing,
                     margin_cfg.max_liquidation_rate,
+                    margin_cfg.margin_call_multiple,
                     investor_cfg.mispricing_sensitivity,
                 )
         return orders
@@ -172,25 +179,25 @@ class AssetMarket(BaseMarket):
                 inv.apply_fill(filled, fill_prices)
 
     def _resolve_defaults(self) -> int:
-        """Step 11: insolvent investors are closed out — a second wave of
-        forced selling (M8) — and the lender records the loss."""
+        """Step 11: lenders close out insolvent investors — a second wave of
+        forced selling (M8) — until no further investor is pushed under."""
         n_defaults = 0
-        for inv in self.investors:
-            if inv.defaulted:
-                continue
+        while True:
             prices = self._prices()
-            if inv.equity(prices) <= 0 and np.any(inv.holdings != 0.0):
-                liquidation = -inv.holdings.copy()
-                absorbed = self._dealer.absorb(liquidation)
-                unabsorbed = liquidation - absorbed
-                self._apply_impact(unabsorbed)
-                inv.apply_fill(liquidation, self._prices())
+            failed = [
+                inv
+                for inv in self.investors
+                if not inv.defaulted and inv.equity(prices) <= 0
+            ]
+            if not failed:
+                return n_defaults
+            liquidations = np.array([-inv.holdings for inv in failed])
+            self._execute(liquidations.sum(axis=0))
+            fill_prices = self._prices()
+            for inv, liquidation in zip(failed, liquidations, strict=True):
+                inv.apply_fill(liquidation, fill_prices)
                 inv.defaulted = True
-                n_defaults += 1
-            elif inv.equity(prices) <= 0:
-                inv.defaulted = True
-                n_defaults += 1
-        return n_defaults
+            n_defaults += len(failed)
 
     def step(self, day: int, rng: Generator) -> dict:
         """Execute one trading day and return aggregate outcomes.
@@ -201,7 +208,11 @@ class AssetMarket(BaseMarket):
         always be measured against a price that has not moved yet.
         """
         self._day = day
+        for inv in self.investors:
+            inv.start_day()
         self._update_fundamentals(rng)
+        self._digest_flow()
+        self._reprice()
         self._update_haircuts()
 
         cascade_iterations_used = 0
@@ -216,9 +227,7 @@ class AssetMarket(BaseMarket):
             cascade_iterations_used = iteration + 1
             if np.allclose(net_flow, 0.0):
                 break
-            absorbed = self._dealer.absorb(net_flow)
-            unabsorbed = net_flow - absorbed
-            self._apply_impact(unabsorbed)
+            self._execute(net_flow)
             self._settle(orders, self._prices())
 
         n_defaults = self._resolve_defaults()
@@ -264,6 +273,7 @@ class AssetMarket(BaseMarket):
             "mean_return": float(np.mean(returns)),
             "mean_volatility": float(np.mean(self._volatility())),
             "mean_haircut": float(np.mean(haircuts)),
+            "mean_dislocation": float(np.mean([a.dislocation for a in self.assets])),
             "aggregate_leverage": agg_leverage,
             "n_margin_calls": n_margin_calls,
             "n_defaults": n_defaults,

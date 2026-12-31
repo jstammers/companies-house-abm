@@ -5,6 +5,8 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass, field
 
+from companies_house_abm.abm.config import MONTHS_PER_PERIOD
+
 
 @dataclass
 class Property:
@@ -23,12 +25,11 @@ class Property:
     property_id: str = field(default_factory=lambda: str(uuid.uuid4()))
     region: str = "south_east"
     property_type: str = "terraced"  # detached, semi_detached, terraced, flat
-    quality: float = 0.5  # abstract index [0, 1]
 
     # Valuation
     market_value: float = 285_000.0  # current estimated value (GBP)
     last_transaction_price: float = 285_000.0
-    last_transaction_period: int = 0
+    last_transaction_period: int = -1  # not sold yet
 
     # Ownership
     owner_id: str | None = None  # household agent_id, None if vacant
@@ -50,7 +51,7 @@ class Property:
     def reduce_price(self, reduction_rate: float = 0.10) -> None:
         """Reduce the asking price after an unsold period."""
         self.asking_price *= 1.0 - reduction_rate
-        self.months_listed += 1
+        self.months_listed += MONTHS_PER_PERIOD
 
     def delist(self) -> None:
         """Remove the property from the market."""
@@ -61,19 +62,13 @@ class Property:
     def sell(self, new_owner_id: str, sale_price: float, period: int) -> None:
         """Record a sale transaction.
 
-        ``market_value`` is intentionally **not** updated to ``sale_price``.
-        Updating it would lock in composition-driven transaction prices
-        (buyers systematically prefer the cheapest properties, so early sales
-        cluster in low-price regions), causing a feedback loop where cheap
-        sales produce cheap re-listings which produce even cheaper sales.
-        Instead ``market_value`` retains the property's fundamental value
-        (set at initialisation from region multiplier x average price), and
-        sellers always re-list relative to that anchor.
+        ``market_value`` is not set to ``sale_price``: one seller's luck says
+        little about the home.  The housing market revalues all homes together,
+        by how far the sales of a period were above or below their values.
         """
         self.owner_id = new_owner_id
         self.last_transaction_price = sale_price
         self.last_transaction_period = period
-        # market_value intentionally unchanged — see docstring
         self.on_market = False
         self.asking_price = 0.0
         self.months_listed = 0
@@ -86,7 +81,6 @@ class Property:
             "property_id": self.property_id,
             "region": self.region,
             "property_type": self.property_type,
-            "quality": self.quality,
             "market_value": self.market_value,
             "on_market": self.on_market,
             "asking_price": self.asking_price,

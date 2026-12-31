@@ -5,6 +5,8 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass, field
 
+from companies_house_abm.abm.config import MONTHS_PER_PERIOD
+
 
 @dataclass
 class Mortgage:
@@ -48,13 +50,21 @@ class Mortgage:
 
     def _calculate_monthly_payment(self) -> float:
         """Standard annuity formula for monthly mortgage payment."""
-        if self.term_months <= 0:
+        return self._annuity(self.principal, self.term_months)
+
+    def _annuity(self, balance: float, months: int) -> float:
+        if months <= 0:
             return 0.0
         monthly_rate = self.interest_rate / 12.0
         if monthly_rate == 0.0:
-            return self.principal / self.term_months
-        factor = (1.0 + monthly_rate) ** self.term_months
-        return self.principal * monthly_rate * factor / (factor - 1.0)
+            return balance / months
+        factor = (1.0 + monthly_rate) ** months
+        return balance * monthly_rate * factor / (factor - 1.0)
+
+    def reset_rate(self, interest_rate: float) -> None:
+        """Charge a new rate, and spread the balance over the months left."""
+        self.interest_rate = interest_rate
+        self.monthly_payment = self._annuity(self.outstanding, self.remaining_months)
 
     def current_ltv(self, property_value: float) -> float:
         """Current loan-to-value ratio."""
@@ -80,9 +90,9 @@ class Mortgage:
         return self.monthly_payment
 
     def record_missed_payment(self) -> None:
-        """Record a missed mortgage payment."""
+        """Record that the payments of a period were missed."""
         self.in_arrears = True
-        self.arrears_months += 1
+        self.arrears_months += MONTHS_PER_PERIOD
 
     def record_payment_made(self) -> None:
         """Record a successful mortgage payment, resetting arrears counter."""

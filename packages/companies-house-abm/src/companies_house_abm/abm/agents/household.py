@@ -10,6 +10,8 @@ from typing import TYPE_CHECKING
 
 from mesa import Agent, Model
 
+from companies_house_abm.abm.config import MONTHS_PER_PERIOD
+
 if TYPE_CHECKING:
     from typing import Any
 
@@ -23,7 +25,8 @@ class Household(Agent):
     Attributes:
         income: Current period income (wages, transfers and payments to owners).
         dividends: Profits and rents received since the last period.
-        rent_and_interest: Rent and mortgage interest paid this period.
+        housing_payment: Rent, or mortgage interest and repayment, this period.
+        rent_and_interest: The part of it that is not repayment.
         wealth: Accumulated savings / deposits.
         consumption: Spending on goods this period.
         employed: Whether the household is employed.
@@ -55,18 +58,20 @@ class Household(Agent):
         self.savings: float = 0.0
         self.transfer_income: float = 0.0
         self.dividends: float = 0.0
+        self.housing_payment: float = 0.0
         self.rent_and_interest: float = 0.0
 
         # Bounded rationality: adaptive expectations (Dosi et al. 2010)
         # Initialised to the agent's starting income as the first expectation.
         self.expected_income: float = income
+        #: Share of income to set aside for the tax due at the end of the period
+        self.income_tax_rate: float = 0.0
         # Housing state
         self.tenure: str = "renter"  # "owner_occupier", "renter", "homeless"
         self.property_id: str | None = None
         self.mortgage: Mortgage | None = None
         self.rent: float = 0.0  # monthly rent payment
         self.housing_wealth: float = 0.0  # property value - mortgage outstanding
-        self.price_expectation: float = 0.0
         self.wants_to_buy: bool = False
         self.wants_to_sell: bool = False
         self.months_searching: int = 0
@@ -98,12 +103,13 @@ class Household(Agent):
         with adaptation speed ``expectation_adaptation_speed``.
         """
         wage_income = self.wage if self.employed else 0.0
-        realized = wage_income + self.transfer_income + self.dividends
+        self.income = wage_income + self.transfer_income + self.dividends
         self.dividends = 0.0
-        self.income = realized
+        self._update_expected_income()
 
+    def _update_expected_income(self) -> None:
         alpha = self._behavior.expectation_adaptation_speed if self._behavior else 0.3
-        self.expected_income = alpha * realized + (1.0 - alpha) * self.expected_income
+        self.expected_income += alpha * (self.income - self.expected_income)
 
     def _make_housing_payment(self) -> None:
         """Deduct housing costs from income.
@@ -112,40 +118,43 @@ class Household(Agent):
         deduct the payment.  For renters, deduct rent.  If the household
         cannot afford the payment, the mortgage enters arrears.
         """
-        self.rent_and_interest = 0.0
-        if self.mortgage is not None:
-            payment = self.mortgage.monthly_payment
-            if self.income + self.wealth >= payment:
-                owed = self.mortgage.outstanding
-                payment = self.mortgage.amortize()
-                self.mortgage.record_payment_made()
-                self.income -= payment
-                repaid = owed - self.mortgage.outstanding
-                self.rent_and_interest = payment - repaid
-            else:
+        self.housing_payment = self.rent_and_interest = 0.0
+        if self.tenure == "renter":
+            due = MONTHS_PER_PERIOD * self.rent
+            self.housing_payment = max(min(due, self.income + self.wealth), 0.0)
+            self.rent_and_interest = self.housing_payment
+        elif self.mortgage is not None:
+            owed = self.mortgage.outstanding
+            due = MONTHS_PER_PERIOD * self.mortgage.monthly_payment
+            if self.income + self.wealth < due:
                 self.mortgage.record_missed_payment()
-        elif self.tenure == "renter" and self.rent > 0:
-            rent = max(min(self.rent, self.income + self.wealth), 0.0)
-            self.income -= rent
-            self.rent_and_interest = rent
+                return
+            self.mortgage.record_payment_made()
+            self.housing_payment = sum(
+                self.mortgage.amortize() for _ in range(MONTHS_PER_PERIOD)
+            )
+            repaid = owed - self.mortgage.outstanding
+            self.rent_and_interest = self.housing_payment - repaid
+        self.income -= self.housing_payment
 
     def _consume(self) -> None:
         """Determine consumption spending.
 
-        Uses a consumption function that depends on *expected* (post-housing)
-        income and wealth
-        (adaptive expectations) and wealth, weighted by a smoothing parameter.
+        Households spend a share of the income that they expect to have left after
+        tax and housing costs, and a little of their wealth.
         Consuming from expected rather than realised income introduces
         consumption smoothing: a temporarily unemployed household does not
         immediately cut spending to zero if it expects to be re-employed soon.
         """
         smoothing = self._behavior.consumption_smoothing if self._behavior else 0.7
+        tax = self.income_tax_rate * (self.income + self.housing_payment)
+        expected = (1.0 - self.income_tax_rate) * self.expected_income
         # Consumption out of expected income and a fraction of wealth
-        c_income = self.mpc * self.expected_income
+        c_income = self.mpc * max(expected - self.housing_payment, 0.0)
         c_wealth = (1 - smoothing) * 0.04 * self.wealth  # ~4% of wealth
         desired = c_income + c_wealth
         # Cannot consume more than actual income + wealth
-        self.consumption = max(0.0, min(desired, self.income + self.wealth))
+        self.consumption = max(0.0, min(desired, self.income + self.wealth - tax))
 
     def _save(self) -> None:
         """Save unspent income."""
@@ -165,62 +174,36 @@ class Household(Agent):
     def decide_buy_or_rent(
         self,
         average_price: float,
+        average_rent: float,
         mortgage_rate: float,
-        rental_yield: float,
-        price_history: list[float] | None = None,
-        backward_weight: float = 0.65,
-        lookback: int = 12,
+        maintenance_cost: float = 0.01,
+        expected_growth: float = 0.0,
+        max_ltv: float = 0.90,
     ) -> None:
-        """Decide whether to seek to buy a property.
+        """Decide whether to look for a home to buy.
 
-        Compares the *affordability* cost of owning (mortgage payment +
-        maintenance) against the cost of renting.  Price expectations are
-        still computed and stored on ``self.price_expectation`` for
-        informational use, but are **not** included in the buy/rent
-        cost comparison.
+        A renter wants to buy if a year in the average home would cost less as an
+        owner than as a tenant.  Owners pay interest on what they have to borrow,
+        and maintenance, and gain from the growth in prices that they expect.
+        Renters with more savings borrow less, so they still want to buy when
+        rates are too high for others.
 
-        Rationale: incorporating expected appreciation leads to a pathological
-        feedback loop.  A single-period price drop (e.g. due to composition
-        changes in early-period transactions) extrapolates to a large negative
-        monthly "capital cost" that shuts off all buying for 10+ periods, then
-        triggers a burst of transactions at heavily discounted prices, which
-        creates another drop, and so on.  In practice, households compare
-        mortgage affordability vs. rent, not speculative capital gains.
+        Args:
+            average_price: Average value of a home.
+            average_rent: Average rent for a month.
+            mortgage_rate: Yearly interest rate on a new mortgage.
+            maintenance_cost: Yearly maintenance as a share of the value.
+            expected_growth: Yearly growth in prices that people expect.
+            max_ltv: Largest loan as a share of the value.
         """
-        # Only employed renters consider buying — mortgage lenders require proof
-        # of income, so unemployed households cannot obtain financing.
-        if self.tenure != "renter" or not self.employed:
+        # Banks ask for proof of income, and for earlier mortgages to be paid off
+        can_borrow = self.employed and self.mortgage is None
+        if self.tenure != "renter" or not can_borrow or average_price <= 0:
             self.wants_to_buy = False
             return
-
-        # Price expectation from recent trend (stored but not used in cost gate)
-        if price_history and len(price_history) >= 2:
-            recent = price_history[-min(lookback, len(price_history)) :]
-            backward_trend = (recent[-1] - recent[0]) / max(recent[0], 1.0)
-            backward_trend /= max(len(recent) - 1, 1)
-        else:
-            backward_trend = 0.0
-        forward_trend = 0.02 / 12.0  # ~2% annual fundamental growth
-
-        expected_monthly_appreciation = (
-            backward_weight * backward_trend + (1.0 - backward_weight) * forward_trend
-        )
-        self.price_expectation = average_price * (1.0 + expected_monthly_appreciation)
-
-        # Cost comparison: monthly mortgage + maintenance vs. rent.
-        # Expected capital appreciation is deliberately excluded — it amplifies
-        # early-period price noise into buying freezes.
-        monthly_mortgage = average_price * 0.8 * mortgage_rate / 12.0
-        monthly_maintenance = average_price * 0.01 / 12.0
-        cost_of_owning = monthly_mortgage + monthly_maintenance
-
-        cost_of_renting = average_price * rental_yield / 12.0
-
-        # Can they afford a deposit? (10% of average price)
-        deposit_needed = average_price * 0.10
-        can_afford_deposit = self.wealth >= deposit_needed
-
-        self.wants_to_buy = can_afford_deposit and cost_of_owning < cost_of_renting
+        borrowed = min(max(1.0 - self.wealth / average_price, 0.0), max_ltv)
+        cost = borrowed * mortgage_rate + maintenance_cost - expected_growth
+        self.wants_to_buy = cost * average_price < 12.0 * average_rent
 
     def update_housing_wealth(self, property_value: float) -> None:
         """Recalculate housing wealth from current property value."""

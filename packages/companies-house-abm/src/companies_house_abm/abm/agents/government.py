@@ -70,6 +70,11 @@ class Government(Agent):
         self.tax_revenue += tax
         return tax
 
+    @property
+    def income_tax_rate(self) -> float:
+        """Share of income that households pay in tax."""
+        return self._fiscal.tax_rate_income_base if self._fiscal else 0.20
+
     def collect_income_tax(self, income: float) -> float:
         """Calculate and return income tax due.
 
@@ -79,10 +84,13 @@ class Government(Agent):
         Returns:
             Tax amount collected.
         """
-        rate = self._fiscal.tax_rate_income_base if self._fiscal else 0.20
-        tax = max(income * rate, 0.0)
+        tax = max(income * self.income_tax_rate, 0.0)
         self.tax_revenue += tax
         return tax
+
+    def collect_transaction_tax(self, amount: float) -> None:
+        """Collect what buyers of homes paid on top of the price."""
+        self.tax_revenue += amount
 
     # ------------------------------------------------------------------
     # Spending

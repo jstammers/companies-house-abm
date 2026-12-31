@@ -193,8 +193,13 @@ class HistoricalSimulation:
         scenario = self.scenario
         cfg = self._base_config
 
-        # Set average house price to historical start value
+        # Start from the house prices and the pay of the time
         props = replace(cfg.properties, average_price=scenario.initial_average_price)
+        households = replace(
+            cfg.households,
+            income_mean=cfg.households.income_mean * scenario.initial_pay_level,
+            income_std=cfg.households.income_std * scenario.initial_pay_level,
+        )
 
         # Disable Taylor rule — Bank Rate will be set exogenously
         taylor = replace(cfg.taylor_rule, active=False)
@@ -213,6 +218,7 @@ class HistoricalSimulation:
         return replace(
             cfg,
             properties=props,
+            households=households,
             taylor_rule=taylor,
             mortgage=mortgage,
         )
@@ -236,12 +242,15 @@ class HistoricalSimulation:
             # 2. Apply regulatory events for this period
             self._apply_regulatory_events(t)
 
-            # 3. Raise wages in line with earnings. Income is worked out from
-            # them in the step, so changing income itself would have no effect.
+            # 3. Raise wages in line with earnings, and rents with them. Income is
+            # worked out from wages in the step, so changing it would do nothing.
             if t < len(scenario.income_growth_path):
                 growth = 1.0 + scenario.income_growth_path[t]
                 for hh in sim.households:
                     hh.wage *= growth
+                    hh.rent *= growth
+                for prop in sim.properties:
+                    prop.rental_value *= growth
                 for firm in sim.firms:
                     firm.wage_rate *= growth
                     firm.wage_bill *= growth

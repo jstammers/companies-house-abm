@@ -149,7 +149,12 @@ class TestLoadConfig:
     def test_default_file_matches_dataclass_defaults(self):
         path = _DEFAULT_CONFIG_PATH / "model_parameters.yml"
         assert path.exists()
-        assert load_config() == load_config(path) == ModelConfig()
+        config = load_config()
+        assert config == load_config(path)
+        # Measured from company accounts, so only in the file
+        assert config.firms.profiles
+        firms = dataclasses.replace(config.firms, profiles=())
+        assert dataclasses.replace(config, firms=firms) == ModelConfig()
 
     def test_load_custom_config(self, tmp_path: Path):
         custom = {

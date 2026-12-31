@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import replace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from companies_house_abm.abm.config import (
     BankBehaviorConfig,
@@ -28,6 +28,11 @@ from companies_house_abm.abm.config import (
     TransfersConfig,
     load_config,
 )
+from companies_house_abm.calibration.firms import (
+    ACCOUNTS_PATH,
+    SIC_PATH,
+    calibrate_firms,
+)
 from companies_house_abm.calibration.input_output import input_output_table
 from uk_data.adapters.hmrc import get_corporation_tax_rate, get_income_tax_bands
 from uk_data.adapters.land_registry import fetch_uk_average_price
@@ -38,6 +43,9 @@ from uk_data.workflows.ons import (
     fetch_savings_ratio,
     fetch_tenure_distribution,
 )
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
@@ -358,12 +366,16 @@ def calibrate_housing(
 # ---------------------------------------------------------------------------
 
 
-def calibrate_model(base: ModelConfig | None = None) -> ModelConfig:
+def calibrate_model(
+    base: ModelConfig | None = None,
+    accounts_path: Path = ACCOUNTS_PATH,
+    sic_path: Path = SIC_PATH,
+) -> ModelConfig:
     """Return a :class:`ModelConfig` calibrated from public data sources.
 
-    Combines :func:`calibrate_households`, :func:`calibrate_banks`, and
-    :func:`calibrate_government` to produce a fully calibrated model
-    configuration.
+    Combines :func:`~companies_house_abm.calibration.firms.calibrate_firms`,
+    :func:`calibrate_households`, :func:`calibrate_banks`,
+    :func:`calibrate_government` and :func:`calibrate_housing`.
 
     If any external data source is unavailable, the corresponding
     parameters fall back to the defaults in *base*.
@@ -372,6 +384,9 @@ def calibrate_model(base: ModelConfig | None = None) -> ModelConfig:
         base: Starting :class:`~companies_house_abm.abm.config.ModelConfig`.
             If ``None``, loads the default config from
             ``config/model_parameters.yml``.
+        accounts_path: Companies House accounts, as written by
+            ``companies-house build``.
+        sic_path: SIC codes of companies, as written by ``ukd fetch-data``.
 
     Returns:
         Calibrated :class:`~companies_house_abm.abm.config.ModelConfig`.
@@ -393,6 +408,7 @@ def calibrate_model(base: ModelConfig | None = None) -> ModelConfig:
 
     return replace(
         base,
+        firms=calibrate_firms(base.firms, accounts_path, sic_path),
         households=households,
         banks=bank_config,
         bank_behavior=bank_behavior,

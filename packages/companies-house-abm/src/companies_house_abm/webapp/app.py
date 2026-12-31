@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -13,7 +14,6 @@ from companies_house_abm.abm.config import (
     BankConfig,
     CreditMarketConfig,
     FirmBehaviorConfig,
-    FirmConfig,
     FiscalRuleConfig,
     GoodsMarketConfig,
     HouseholdBehaviorConfig,
@@ -143,13 +143,17 @@ def _config_to_params(cfg: object) -> SimulationParams:
 
 
 def _params_to_config(params: SimulationParams) -> ModelConfig:
-    """Convert a flat :class:`SimulationParams` to a :class:`ModelConfig`."""
+    """Convert a flat :class:`SimulationParams` to a :class:`ModelConfig`.
+
+    What the form does not ask about firms comes from the default configuration.
+    """
     return ModelConfig(
         simulation=SimulationConfig(
             periods=params.periods,
             seed=params.seed,
         ),
-        firms=FirmConfig(
+        firms=replace(
+            load_config().firms,
             sample_size=params.n_firms,
             entry_rate=params.firm_entry_rate,
             exit_threshold=params.firm_exit_threshold,

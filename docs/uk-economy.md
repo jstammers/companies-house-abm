@@ -172,4 +172,6 @@ cannot fix:
 - **Interest rates cannot work.** The inflation shown to the central bank is cut off
   at ±2%, the output gap is always zero, and rates do not affect firms' costs.
 
-It met one or two of its seven targets. The earlier model is unchanged.
+It met one or two of its seven targets. It now starts from [firms measured from company
+accounts](firm-data-analysis.md#firms-in-the-simulation), which leaves these faults as
+they were.

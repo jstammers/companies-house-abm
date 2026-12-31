@@ -24,9 +24,35 @@ class SimulationConfig:
     warm_up_periods: int = 40
 
 
+#: Percentiles that describe a distribution in :class:`FirmProfile`.
+PERCENTILES = (1, 10, 25, 50, 75, 90, 99, 99.9)
+
+
+@dataclass(frozen=True)
+class FirmProfile:
+    """The firms of one sector, as measured from company accounts.
+
+    Attributes:
+        sector: Name of the sector.
+        share: Share of all firms that are in the sector.
+        employees: Employees per firm, at each of the :data:`PERCENTILES`.
+        cash: Cash per employee (GBP), at each of the :data:`PERCENTILES`.
+    """
+
+    sector: str
+    share: float = 1.0
+    employees: tuple[float, ...] = (2, 2, 2, 4, 7, 16, 100, 700)
+    cash: tuple[float, ...] = (1, 200, 1_500, 6_500, 20_000, 50_000, 300_000, 1e6)
+
+
 @dataclass(frozen=True)
 class FirmConfig:
-    """Configuration for firm agents."""
+    """Configuration for firm agents.
+
+    ``profiles`` describes the firms that the model starts with. The measured ones are
+    kept in ``config/model_parameters.yml`` only. Without any, firms are spread evenly
+    over ``sectors``.
+    """
 
     sample_size: int = 50_000
     sampling_strategy: str = "stratified"
@@ -47,6 +73,7 @@ class FirmConfig:
     )
     entry_rate: float = 0.02
     exit_threshold: float = -0.5
+    profiles: tuple[FirmProfile, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -391,6 +418,12 @@ def load_config(path: Path | None = None) -> ModelConfig:
     if "sectors" in firms_raw_d and isinstance(firms_raw_d["sectors"], list):
         firms_raw_d["sectors"] = tuple(firms_raw_d["sectors"])
     firms_raw_d.pop("size_classes", None)
+    firms_raw_d["profiles"] = tuple(
+        FirmProfile(
+            **{k: tuple(v) if isinstance(v, list) else v for k, v in profile.items()}
+        )
+        for profile in firms_raw_d.get("profiles", ())
+    )
 
     # Housing: properties, housing market, and mortgage config
     properties_raw_d: dict[str, Any] = dict(agents.get("properties", {}))
@@ -477,7 +510,7 @@ def config_to_dict(config: ModelConfig) -> dict[str, Any]:
                 f.name: _convert(getattr(obj, f.name)) for f in dataclasses.fields(obj)
             }
         if isinstance(obj, tuple):
-            return list(obj)
+            return [_convert(item) for item in obj]
         return obj
 
     result: dict[str, Any] = {}

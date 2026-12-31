@@ -54,19 +54,27 @@ def calibrate(
             help="Path for the calibrated model configuration (YAML).",
         ),
     ] = Path("data/model_parameters_calibrated.yml"),
+    accounts: Annotated[
+        Path,
+        typer.Option(help="Company accounts, from ``companies-house build``."),
+    ] = Path("data/companies_house_accounts.parquet"),
+    sic_file: Annotated[
+        Path,
+        typer.Option(help="SIC codes of companies, from ``ukd fetch-data``."),
+    ] = Path("data/sic_codes.parquet"),
 ) -> None:
     """Write a model configuration calibrated to current UK data.
 
-    Uses ONS, Bank of England, HMRC and HM Land Registry data, with published
-    fallback values where a source is unavailable. To save the raw data itself,
-    use ``ukd fetch-data``.
+    Uses Companies House accounts for firms, and ONS, Bank of England, HMRC and HM
+    Land Registry data for the rest, with published fallback values where a source
+    is unavailable. To save the raw data itself, use ``ukd fetch-data``.
     """
     from companies_house_abm.abm.config import save_config
     from companies_house_abm.calibration import calibrate_model
 
     typer.echo("Calibrating model parameters...")
     output.parent.mkdir(parents=True, exist_ok=True)
-    save_config(calibrate_model(), output)
+    save_config(calibrate_model(None, accounts, sic_file), output)
     typer.echo(f"Calibrated config written -> {output}")
 
 

@@ -21,7 +21,12 @@ from companies_house_abm.abm.agents.firm import Firm
 from companies_house_abm.abm.agents.government import Government
 from companies_house_abm.abm.agents.household import Household
 from companies_house_abm.abm.assets.property import Property
-from companies_house_abm.abm.config import ModelConfig, load_config
+from companies_house_abm.abm.config import (
+    PERCENTILES,
+    FirmProfile,
+    ModelConfig,
+    load_config,
+)
 from companies_house_abm.abm.markets.credit import CreditMarket
 from companies_house_abm.abm.markets.goods import GoodsMarket
 from companies_house_abm.abm.markets.housing import HousingMarket
@@ -130,7 +135,7 @@ class Simulation(Model):
     """
 
     def __init__(self, config: ModelConfig | None = None) -> None:
-        self.config = config or ModelConfig()
+        self.config = config or load_config()
         seed = self.config.simulation.seed
         super().__init__(rng=seed)
         self.latest_record = PeriodRecord()
@@ -232,18 +237,13 @@ class Simulation(Model):
         # --- Firms ---
         n_firms = min(cfg.firms.sample_size, 1000)  # cap for prototype
         if n_firms > 0:
-            # Size firms to the available workforce.  With 1 000 firms and
-            # 5 000 household agents, the mean firm size must be ≈ 5 so that
-            # total employee slots (firms x mean_size) ≈ n_households.  The
-            # original range of 1-49 (mean 25) produced 25 000 slots for
-            # 5 000 households: firms paid wages for 20 000 phantom workers,
-            # making every firm immediately insolvent.
+            # Every firm gets one worker and the rest are shared out in proportion
+            # to the sizes drawn, so that there are as many jobs as households.
+            # More jobs than that would mean wages paid to workers who do not exist.
             n_hh = min(cfg.households.count, 5000)
-            mean_firm_size = max(1, n_hh // n_firms)
-            sectors = [
-                cfg.firms.sectors[i % len(cfg.firms.sectors)] for i in range(n_firms)
-            ]
-            employees = self.rng.integers(1, max(2, mean_firm_size * 2), size=n_firms)
+            sectors, sizes, cash_per_employee = self._draw_firms(n_firms)
+            spare = max(n_hh - n_firms, 0)
+            employees = 1 + self.rng.multinomial(spare, sizes / sizes.sum())
             wage_rates = self.rng.lognormal(np.log(35_000 / 4), 0.3, size=n_firms)
             # Calibrate turnover so the wage share is 35-70 % (UK SME range).
             # Drawing turnover independently can produce wage_share > 200 %,
@@ -255,7 +255,7 @@ class Simulation(Model):
             # (capital x utilisation_target) does not bind in period 1 and
             # prevent firms from producing enough to cover their wage bill.
             capital = self.rng.lognormal(np.log(np.maximum(turnover * 2.0, 1.0)), 0.4)
-            cash = self.rng.lognormal(np.log(np.maximum(turnover * 0.15, 1.0)), 0.4)
+            cash = cash_per_employee * employees
 
             self.firms = [
                 self._attach_model(
@@ -334,6 +334,31 @@ class Simulation(Model):
         self.housing_market.set_agents(
             self.properties, self.households, self.banks, self.mortgages, rng=self.rng
         )
+
+    def _draw_firms(self, n: int) -> tuple[list[str], np.ndarray, np.ndarray]:
+        """Draw the sector, size and cash per employee of *n* firms.
+
+        Sectors get their exact share of the firms. Size and cash are drawn
+        separately, so any link between the two is lost.
+        """
+        firms = self.config.firms
+        profiles = firms.profiles or tuple(FirmProfile(s) for s in firms.sectors)
+        shares = np.cumsum([profile.share for profile in profiles])
+        limits = np.rint(shares / shares[-1] * n)
+        chosen = self.rng.permutation(
+            np.searchsorted(limits, np.arange(n), side="right")
+        )
+
+        def draw(name: str) -> np.ndarray:
+            points = 100 * self.rng.random(n)
+            values = [
+                np.interp(point, PERCENTILES, np.log1p(getattr(profiles[i], name)))
+                for i, point in zip(chosen, points, strict=True)
+            ]
+            return np.expm1(values)
+
+        sectors = [profiles[i].sector for i in chosen]
+        return sectors, draw("employees"), draw("cash")
 
     def _initial_employment(self) -> None:
         """Assign households to firms for initial employment."""

@@ -76,15 +76,6 @@ class TestCompanyFiling:
         schema = CompanyFiling.polars_schema()
         assert schema == COMPANIES_HOUSE_SCHEMA
 
-    def test_duckdb_ddl(self):
-        ddl = CompanyFiling.duckdb_ddl("test_filings")
-        assert "CREATE TABLE IF NOT EXISTS test_filings" in ddl
-        assert "company_id VARCHAR" in ddl
-        assert "balance_sheet_date DATE" in ddl
-        assert "DECIMAL(20, 2)" in ddl
-        pk_cols = ", ".join(DEDUP_COLUMNS)
-        assert f"PRIMARY KEY ({pk_cols})" in ddl
-
     def test_to_polars_dataframe_round_trip(self):
         filing = CompanyFiling(
             company_id="00000001",

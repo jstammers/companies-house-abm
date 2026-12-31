@@ -340,7 +340,7 @@ version = "0.2.1"
 source = { editable = "packages/companies-house" }
 dependencies = [
     { name = "duckdb" },
-    { name = "marimo" },
+    { name = "httpx" },
     { name = "polars" },
     { name = "pyarrow" },
     { name = "pydantic" },
@@ -370,9 +370,9 @@ xbrl = [
 requires-dist = [
     { name = "companies-house", extras = ["xbrl", "pdf", "analysis"], marker = "extra == 'all'", editable = "packages/companies-house" },
     { name = "duckdb", specifier = ">=1.0.0" },
+    { name = "httpx", specifier = ">=0.28.1" },
     { name = "kreuzberg", marker = "extra == 'pdf'", specifier = ">=0.5.0" },
     { name = "lxml", marker = "extra == 'xbrl'", specifier = ">=6.1.0" },
-    { name = "marimo", specifier = ">=0.23.0" },
     { name = "numpy", marker = "extra == 'analysis'", specifier = ">=1.26.0" },
     { name = "polars", specifier = ">=1.38.1" },
     { name = "pyarrow", specifier = ">=14.0.0" },

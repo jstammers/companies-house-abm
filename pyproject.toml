@@ -122,8 +122,6 @@ invalid-explicit-return = "warn"
 invalid-argument-type = "warn"
 missing-attribute = "warn"
 not-subscriptable = "ignore"
-# io.RawIOBase stub signatures don't match our TailBuffer.readinto signature
-incompatible-method-override = "warn"
 # Optional Rust ABM extension is not built in the default dev environment
 import-not-found = "warn"
 # ty false positive: confuses Simulation.step override with mesa.Model.step base class

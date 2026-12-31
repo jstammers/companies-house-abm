@@ -9,8 +9,8 @@ tree.
 
 1. **`companies-house`** (`packages/companies-house/`) — Standalone package for
    ingesting, storing, and analysing Companies House financial data. Supports
-   XBRL (bulk ZIPs and streaming), PDF extraction (via kreuzberg), DuckDB
-   storage with upsert semantics, and company financial analysis with sector
+   XBRL (bulk ZIPs and the REST API), PDF extraction (via kreuzberg), SQL
+   queries on Parquet, and company financial analysis with sector
    benchmarking. Depends on `uk-data` for the Companies House REST API client.
 
 2. **`uk-data`** (`packages/uk-data/`) — Unified UK data-loading layer. Source
@@ -45,15 +45,13 @@ packages/
 │       ├── __init__.py               # Exports: CompanyFiling, COMPANIES_HOUSE_SCHEMA, etc.
 │       ├── py.typed                  # PEP 561 marker
 │       ├── schema.py                 # 39-column Polars schema + Pydantic CompanyFiling model
-│       ├── cli.py                    # Typer CLI: ingest, search, filings, fetch, report, migrate, db-query
+│       ├── cli.py                    # Typer CLI: build, fetch, query, report
 │       ├── ingest/                   # Ingestion pipelines
-│       │   ├── base.py               # IngestSource protocol
 │       │   ├── accounts.py           # Reads one set of accounts (iXBRL or XBRL)
 │       │   ├── xbrl.py               # Runs it over ZIPs, in parallel, and merges
+│       │   ├── api.py                # Reads one company's filings from the REST API
 │       │   └── pdf.py                # PDF via kreuzberg text extraction (optional dep)
-│       ├── storage/                  # DuckDB storage layer
-│       │   ├── db.py                 # CompaniesHouseDB: upsert, query, export/import
-│       │   └── migrations.py         # Parquet-to-DuckDB migration
+│       ├── storage.py                # Parquet files: merge, add to, query with SQL
 │       └── analysis/                 # Company financial analysis
 │           ├── reports.py            # CompanyReport, analyse_company, generate_report
 │           ├── forecasting.py        # ForecastResult, linear trend extrapolation
@@ -147,24 +145,24 @@ The 39-column Companies House schema has two representations in
 | Representation | Type | Purpose |
 |---|---|---|
 | `COMPANIES_HOUSE_SCHEMA` | `dict[str, pl.DataType]` | Polars DataFrame construction, Parquet I/O |
-| `CompanyFiling` | Pydantic `BaseModel` | LLM extraction target, API validation, DuckDB DDL |
+| `CompanyFiling` | Pydantic `BaseModel` | LLM extraction target, API validation |
 
-`CompanyFiling` has methods: `to_polars_row()`, `polars_schema()`,
-`duckdb_ddl()`.
+`CompanyFiling` has methods: `to_polars_row()`, `polars_schema()`.
 
 ## Storage
 
-- **Parquet** (legacy): Read/write via
-  `companies_house.ingest.xbrl.merge_and_write()`. Dedup is read-all-rewrite.
-  For the full archive use `build_dataset()`, which keeps a Parquet file for each
-  ZIP and merges them without holding everything in memory.
-- **DuckDB** (preferred): `CompaniesHouseDB` in `companies_house.storage.db`.
-  Uses composite PK for upsert. Default path: `~/.companies_house/data.duckdb`.
+Company accounts are Parquet files, handled by `companies_house.storage`:
+
+- `build_dataset()` in `companies_house.ingest.xbrl` keeps a Parquet file for each
+  ZIP, and `merge_parts()` joins them without holding everything in memory. The last
+  filing for each company and period is kept.
+- `add_accounts()` adds rows to an existing file.
+- `query_accounts()` runs SQL on a file through an in-memory DuckDB.
 
 ## PDF Extraction Pipeline
 
 ```
-PDF bytes → kreuzberg (text extraction) → structured output → CompanyFiling → DuckDB
+PDF bytes → kreuzberg (text extraction) → structured output → CompanyFiling → Parquet
 ```
 
 - **kreuzberg**: Async PDF/image text extraction with OCR support (optional dep
@@ -208,7 +206,7 @@ require it are skipped automatically when the extension is not built.
 | Dependency | Purpose |
 |---|---|
 | polars, pyarrow | DataFrame + Parquet I/O |
-| duckdb | Local OLAP storage |
+| duckdb | SQL on Parquet files |
 | typer | CLI framework |
 | pydantic | Schema validation |
 
@@ -223,9 +221,7 @@ Optional: `lxml` (xbrl), `kreuzberg` (pdf), `numpy`+`scipy`
 | duckdb | CanonicalStore upsert/query |
 | typer | CLI framework |
 | pydantic | Typed response/record models |
-
-Retrieval uses the standard-library `urllib` (via `uk_data.utils.http`) so no
-HTTP client dependency is required.
+| httpx | Downloads (via `uk_data.utils.http`) |
 
 ### companies_house_abm (ABM package)
 

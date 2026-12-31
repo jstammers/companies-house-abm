@@ -30,7 +30,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from companies_house.ingest.xbrl import ingest_from_zips
+from companies_house.ingest.xbrl import iter_archives
 from companies_house.schema import COMPANIES_HOUSE_SCHEMA
 
 # ---------------------------------------------------------------------------
@@ -60,13 +60,19 @@ def _make_zip(fixture_path: Path, zip_path: Path) -> Path:
     return zip_path
 
 
+def _read(zip_path: Path) -> pl.DataFrame:
+    """Read the only archive given."""
+    [(_, frame)] = iter_archives([zip_path])
+    return frame
+
+
 # ---------------------------------------------------------------------------
 # Schema-level tests (apply to both formats)
 # ---------------------------------------------------------------------------
 
 
 class TestSchemaConformance:
-    """Verify that ingest_from_zips always produces COMPANIES_HOUSE_SCHEMA."""
+    """Verify that reading an archive always produces COMPANIES_HOUSE_SCHEMA."""
 
     @pytest.mark.parametrize(
         "fixture_file",
@@ -76,7 +82,7 @@ class TestSchemaConformance:
     def test_schema_matches_exactly(self, fixture_file: Path, tmp_path: Path):
         """Parsed DataFrame schema must be identical to COMPANIES_HOUSE_SCHEMA."""
         zip_path = _make_zip(fixture_file, tmp_path / "test.zip")
-        df = ingest_from_zips([zip_path])
+        df = _read(zip_path)
 
         assert df.schema == COMPANIES_HOUSE_SCHEMA, (
             f"Schema mismatch for {fixture_file.name}.\n"
@@ -92,7 +98,7 @@ class TestSchemaConformance:
     def test_column_names_and_order(self, fixture_file: Path, tmp_path: Path):
         """Column names must match COMPANIES_HOUSE_SCHEMA in the exact order."""
         zip_path = _make_zip(fixture_file, tmp_path / "test.zip")
-        df = ingest_from_zips([zip_path])
+        df = _read(zip_path)
 
         expected_cols = list(COMPANIES_HOUSE_SCHEMA.keys())
         assert df.columns == expected_cols, (
@@ -109,7 +115,7 @@ class TestSchemaConformance:
     def test_column_dtypes(self, fixture_file: Path, tmp_path: Path):
         """Every column dtype must match the COMPANIES_HOUSE_SCHEMA declaration."""
         zip_path = _make_zip(fixture_file, tmp_path / "test.zip")
-        df = ingest_from_zips([zip_path])
+        df = _read(zip_path)
 
         for col, expected_dtype in COMPANIES_HOUSE_SCHEMA.items():
             actual_dtype = df.schema[col]
@@ -126,7 +132,7 @@ class TestSchemaConformance:
     def test_nonempty(self, fixture_file: Path, tmp_path: Path):
         """Parsing a real fixture must yield at least one row."""
         zip_path = _make_zip(fixture_file, tmp_path / "test.zip")
-        df = ingest_from_zips([zip_path])
+        df = _read(zip_path)
         assert len(df) > 0, (
             f"Expected rows from {fixture_file.name}, got empty DataFrame"
         )
@@ -141,7 +147,7 @@ class TestSchemaConformance:
     ):
         """Data written to Parquet and read back must retain COMPANIES_HOUSE_SCHEMA."""
         zip_path = _make_zip(fixture_file, tmp_path / "test.zip")
-        df = ingest_from_zips([zip_path])
+        df = _read(zip_path)
 
         pq_path = tmp_path / "out.parquet"
         df.write_parquet(pq_path)
@@ -163,7 +169,7 @@ class TestSchemaConformance:
     ):
         """Numeric values must survive a Parquet write-read cycle unchanged."""
         zip_path = _make_zip(fixture_file, tmp_path / "test.zip")
-        df = ingest_from_zips([zip_path])
+        df = _read(zip_path)
 
         pq_path = tmp_path / "out.parquet"
         df.write_parquet(pq_path)
@@ -190,7 +196,7 @@ class TestExelHTMLFixture:
     @pytest.fixture()
     def exel_df(self, tmp_path: Path) -> pl.DataFrame:
         zip_path = _make_zip(EXEL_HTML, tmp_path / "April2023.zip")
-        return ingest_from_zips([zip_path])
+        return _read(zip_path)
 
     def test_row_count(self, exel_df: pl.DataFrame):
         """Exel filing produces exactly 5 rows (3 instant + 2 duration periods)."""
@@ -402,7 +408,7 @@ class TestNalderXMLFixture:
     @pytest.fixture()
     def nalder_df(self, tmp_path: Path) -> pl.DataFrame:
         zip_path = _make_zip(NALDER_XML, tmp_path / "April2010.zip")
-        return ingest_from_zips([zip_path])
+        return _read(zip_path)
 
     def test_row_count(self, nalder_df: pl.DataFrame):
         """XML filing produces exactly 2 rows (current + prior year instant)."""

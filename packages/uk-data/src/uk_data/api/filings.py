@@ -47,6 +47,14 @@ def get_account_filings(
     )
 
 
+def document_types(client: CompaniesHouseClient, document_id: str) -> set[str]:
+    """Return the content types that a filing document can be downloaded as."""
+    data = client.request(
+        f"/document/{document_id}", base_url=client.config.document_base_url
+    )
+    return set(data.get("resources", {}))
+
+
 def download_document(
     client: CompaniesHouseClient,
     document_id: str,

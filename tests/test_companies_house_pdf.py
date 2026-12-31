@@ -24,12 +24,9 @@ class TestExtractTextFromPdf:
 
         mock_kreuzberg = MagicMock()
         mock_extract = MagicMock(return_value=mock_result)
-        mock_kreuzberg.extract_from_buffer = mock_extract
+        mock_kreuzberg.extract_bytes_sync = mock_extract
 
-        with (
-            patch.dict("sys.modules", {"kreuzberg": mock_kreuzberg}),
-            patch("asyncio.run", return_value=mock_result),
-        ):
+        with patch.dict("sys.modules", {"kreuzberg": mock_kreuzberg}):
             text = extract_text_from_pdf_bytes(b"fake pdf bytes")
             assert "Balance Sheet" in text
 

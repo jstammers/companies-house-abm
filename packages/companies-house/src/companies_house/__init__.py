@@ -1,6 +1,6 @@
 """Companies House data ingestion, analysis, and API client."""
 
-__version__ = "0.2.0"
+from importlib.metadata import version
 
 from companies_house.schema import (
     COMPANIES_HOUSE_SCHEMA,
@@ -8,6 +8,8 @@ from companies_house.schema import (
     SIC_TO_SECTOR,
     CompanyFiling,
 )
+
+__version__ = version("companies-house")
 
 __all__ = [
     "COMPANIES_HOUSE_SCHEMA",

@@ -21,6 +21,7 @@ from companies_house.analysis.benchmarks import (
 )
 from companies_house.analysis.forecasting import ForecastResult, forecast_metric
 from companies_house.analysis.formatting import build_report_text
+from companies_house.storage import default_accounts_path
 
 logger = logging.getLogger(__name__)
 
@@ -62,24 +63,6 @@ _BS_COLS = [
 _INSTANT_THRESHOLD_DAYS = 5
 
 # ---------------------------------------------------------------------------
-# Paths
-# ---------------------------------------------------------------------------
-
-
-def _find_default_parquet() -> Path:
-    """Walk up from this file to find data/companies_house_accounts.parquet."""
-    here = Path(__file__).resolve()
-    for parent in here.parents:
-        candidate = parent / "data" / "companies_house_accounts.parquet"
-        if candidate.exists():
-            return candidate
-    return Path("data") / "companies_house_accounts.parquet"
-
-
-_DEFAULT_PARQUET = _find_default_parquet()
-
-
-# ---------------------------------------------------------------------------
 # Data-classes
 # ---------------------------------------------------------------------------
 
@@ -110,7 +93,7 @@ def search_companies(
     max_results: int = 20,
 ) -> pl.DataFrame:
     """Return distinct companies whose name contains *name*."""
-    path = Path(parquet_path) if parquet_path else _DEFAULT_PARQUET
+    path = Path(parquet_path) if parquet_path else default_accounts_path()
     return (
         pl.scan_parquet(path)
         .filter(
@@ -136,7 +119,7 @@ def load_company_data(
     parquet_path: Path | None = None,
 ) -> pl.DataFrame:
     """Load every row for *company_id* from the parquet."""
-    path = Path(parquet_path) if parquet_path else _DEFAULT_PARQUET
+    path = Path(parquet_path) if parquet_path else default_accounts_path()
     return pl.scan_parquet(path).filter(pl.col("company_id") == company_id).collect()
 
 
@@ -265,7 +248,7 @@ def analyse_company(
     sic_path: Path | None = None,
 ) -> CompanyReport:
     """Load, analyse, and forecast for a single company."""
-    path = Path(parquet_path) if parquet_path else _DEFAULT_PARQUET
+    path = Path(parquet_path) if parquet_path else default_accounts_path()
     raw = load_company_data(company_id, path)
     pl_df, bs_df = split_statements(raw)
     pl_hist = build_pl_history(pl_df)

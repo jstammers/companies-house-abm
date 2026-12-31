@@ -47,7 +47,7 @@ dropped (`measure_firms` in `calibration/firms.py` lists the rules).
   bought from other firms, which the model does not have.
 - Tangible assets. `capital` in the model limits how much a firm can produce, which these
   do not measure.
-- Debt. The model charges no interest on it, so firms start without any.
+- Debt. Firms start without any, and borrow when they run out of cash.
 - Links between size and cash. They are drawn separately, and only half of companies
   report cash.
 

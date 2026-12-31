@@ -6,9 +6,12 @@ lender of last resort.
 
 from __future__ import annotations
 
+import math
+from collections import deque
 from typing import TYPE_CHECKING
 
 from companies_house_abm.abm.base import EconomyAgent
+from companies_house_abm.abm.config import PERIODS_PER_YEAR
 from companies_house_abm.abm.rules import Economy
 
 if TYPE_CHECKING:
@@ -24,7 +27,7 @@ class CentralBank(EconomyAgent):
     Attributes:
         rule: How it sets the rate.
         policy_rate: Current base interest rate.
-        current_inflation: Most recent observed inflation.
+        current_inflation: Inflation over the last year.
         output_gap: Deviation of output from potential.
         reserves_supplied: Total reserves injected into banking system.
     """
@@ -32,8 +35,12 @@ class CentralBank(EconomyAgent):
     def __init__(self, model: ConfiguredModel[ModelConfig]) -> None:
         super().__init__(model)
         self.rule = self.config.rate_rule
-        self.policy_rate: float = self.config.taylor_rule.inflation_target
-        self.current_inflation: float = self.policy_rate
+        target = self.config.taylor_rule.inflation_target
+        self.policy_rate: float = target
+        self.current_inflation: float = target
+        # Before the first period, prices rose in line with the target
+        usual = (1.0 + target) ** (1 / PERIODS_PER_YEAR) - 1.0
+        self._recent = deque([usual] * PERIODS_PER_YEAR, maxlen=PERIODS_PER_YEAR)
         self.output_gap: float = 0.0
         self.reserves_supplied: float = 0.0
 
@@ -50,10 +57,12 @@ class CentralBank(EconomyAgent):
         """Update the central bank's view of the economy.
 
         Args:
-            inflation: Current period inflation rate.
+            inflation: Rise in prices over the period. The rule compares the rise over
+                a year with its target.
             output_gap: Current period output gap.
         """
-        self.current_inflation = inflation
+        self._recent.append(inflation)
+        self.current_inflation = math.prod(1.0 + rise for rise in self._recent) - 1.0
         self.output_gap = output_gap
 
     # ------------------------------------------------------------------

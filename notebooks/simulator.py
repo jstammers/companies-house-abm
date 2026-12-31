@@ -246,9 +246,9 @@ def _():
         ),
         "Whole economy": Model(
             about=(
-                "Has a housing market and firms taken from company accounts. Its banks "
-                "hold so much capital that a rule about it changes nothing. Its policy "
-                "rate falls to the floor within three years, unless you hold it."
+                "Has a housing market and firms taken from company accounts. Interest "
+                "rates move house prices, but hardly touch output. After about six "
+                "years, the policy rate reaches its floor for a while."
             ),
             simulate=model.simulate,
             start=model.Simulation,

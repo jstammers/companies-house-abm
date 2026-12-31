@@ -81,7 +81,7 @@ class Economy:
     """What a central bank sees when it sets its rate.
 
     Attributes:
-        inflation: Inflation over the last year, or the last period.
+        inflation: Inflation over the last year.
         slack: How far the economy is below its normal level. Negative in a boom.
         last_rate: The rate it set last time.
     """
@@ -111,8 +111,6 @@ class TaylorRule:
         smoothing: Weight of the last rate.
         floor: Lowest rate.
         ceiling: Highest rate.
-        noisy_prices: Take inflation beyond the target, on either side of zero, to be
-            on it. For models whose prices jump far more than real ones.
     """
 
     target: float = 0.02
@@ -122,14 +120,10 @@ class TaylorRule:
     smoothing: float = 0.8
     floor: float = 0.001
     ceiling: float = float("inf")
-    noisy_prices: bool = False
 
     def rate(self, economy: Economy) -> float:
-        inflation = economy.inflation
-        if self.noisy_prices:
-            inflation = max(min(inflation, self.target), -self.target)
         wanted = self.neutral + self.target
-        wanted += self.on_inflation * (inflation - self.target)
+        wanted += self.on_inflation * (economy.inflation - self.target)
         wanted -= self.on_slack * economy.slack
         rate = self.smoothing * economy.last_rate + (1 - self.smoothing) * wanted
         return max(min(rate, self.ceiling), self.floor)

@@ -145,6 +145,7 @@ class BankBehaviorConfig:
     risk_premium_sensitivity: float = 0.05
     lending_threshold: float = 0.3
     capital_buffer: float = 0.02
+    running_costs: float = 0.54
     # Bounded rationality: noisy composite credit scoring (Gabaix 2014)
     credit_score_noise_std: float = 0.0
 
@@ -201,6 +202,7 @@ class LaborMarketConfig:
     matching_efficiency: float = 0.6
     separation_rate: float = 0.025  # ≈ 10 % annual at quarterly frequency
     phillips_curve_slope: float = -0.5
+    pay_growth: float = 0.005  # per quarter, in line with the inflation target
 
 
 @dataclass(frozen=True)
@@ -209,7 +211,6 @@ class CreditMarketConfig:
 
     rationing: bool = True
     collateral_requirement: float = 0.5
-    default_rate_base: float = 0.01
 
 
 #: One period of the simulation is a quarter; rents and mortgages are monthly
@@ -278,6 +279,9 @@ class MortgageConfig:
     mortgage_risk_weight: float = 0.35
     foreclosure_threshold: int = 3
     mortgage_spread: float = 0.015
+    # Mortgages at the start: share of owners who have one, and its size when new
+    initial_holders: float = 0.46
+    initial_loan_to_income: float = 3.3
 
 
 @dataclass(frozen=True)
@@ -396,9 +400,6 @@ class ModelConfig:
             smoothing=taylor.interest_rate_smoothing,
             floor=taylor.lower_bound,
             ceiling=taylor.upper_bound,
-            # The price index follows the prices of single firms, so a leap in it says
-            # little about the economy
-            noisy_prices=True,
         )
 
     @property

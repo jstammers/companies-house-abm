@@ -105,7 +105,7 @@ Some things change from outside, without anybody deciding them. They use timelin
 | Name | Holds | Whole economy | Toy UK economy |
 |---|---|:---:|:---:|
 | `mortgage_rate` | Rate, or `None` for the banks' own | yes | |
-| `pay_growth` | Rise in all pay and rents per quarter | yes | |
+| `pay_growth` | Rise in all pay and rents per quarter. Usually 0.5% | yes | |
 | `buyer_search` | Share of willing buyers who look for a home | yes | |
 | `import_price_rise` | Share | | yes |
 
@@ -116,10 +116,29 @@ Some things change from outside, without anybody deciding them. They use timelin
   settings of the run. Rules passed to `HistoricalSimulation` replace them.
 - [Farmer's models](farmer-models.md) repeat published results and take no rules.
 
-Two rules do little in the whole economy at present. The capital of its banks is about 100
-times their loans, so no realistic `capital_requirement` limits them. The policy
-rate falls to its floor within three years and stays there, unless `rate_rule` holds it
-elsewhere.
+### What they do in the whole economy
+
+Average change compared with an unchanged economy, over 32 pairs of runs of 15 years. The
+rate is held from the start, and the other changes come after two years:
+
+| Change | House prices, years 4–7 | GDP, years 4–7 | New mortgages, year 3 |
+|---|---:|---:|---:|
+| Interest rate held at 5% | −25% | −1.5% | −93% |
+| Interest rate held at 0.1% | +7% | −0.3% | +29% |
+| `capital_requirement` 14%, not 10%, at once | −7% | −0.6% | −83% |
+| `capital_requirement` 14%, in steps over three years | 0% | −0.2% | 0% |
+| `capital_requirement` 8% | −1% | +0.1% | −1% |
+
+Differences of less than 3% in house prices, 0.2% in GDP or 10% in mortgages can be chance.
+
+- **Capital.** Banks start with the capital that they aim for: 2 points more than they must
+  have. A rise that uses up this buffer stops all new loans until they have kept enough
+  profit. If they have time to prepare, little happens. A lower requirement changes little,
+  because capital does not hold back lending in the usual run.
+- **Interest rate.** The `rate_rule` compares the rise in prices over the last year with the
+  target. The rate goes from 2% to about 4% in the third year. After about six years it
+  reaches its floor of 0.1%, because prices fall for a while, and it stays there for a third
+  of a run of 20 years. An effect of `rate_rule` is therefore easier to see early in a run.
 
 ## In a new model
 

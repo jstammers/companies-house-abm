@@ -40,18 +40,25 @@ Key attributes: `income`, `wealth`, `mpc`, `employed`, `wage`, `tenure`, `proper
 
 ### Bank
 
-Banks accept deposits, extend credit, originate mortgages, and must satisfy regulatory constraints.  Each period:
+Banks lend to firms and to buyers of homes, and must have enough capital for it.  They start with mortgages: 46% of owners have one, taken out at some time in the last 25 years for 3.3 times their income.  Each period:
 
-1. **Set lending rate** — policy rate plus a markup, with a risk premium that rises with non-performing loans (NPLs).
+1. **Set lending rate** — policy rate plus a markup, with a risk premium that rises with bad loans.
 2. **Set mortgage rate** — policy rate plus a spread and risk premium.
-3. **Evaluate loans** — check collateral coverage and debt-service coverage ratios.
-4. **Evaluate mortgages** — apply FPC macroprudential checks (LTV, DTI, affordability stress test).
-5. **Originate mortgages** — create mortgage contracts for approved applications.
-6. **Assess foreclosures** — foreclose on mortgages with 3+ months of arrears.
-7. **Record income/expense** — interest income on loans, interest expense on deposits, provisions for NPLs.
-8. **Update capital** — profit added to equity.  Mortgage book included in risk-weighted assets at 0.35 weight.
+3. **Write off bad loans** — what firms owed that have failed.  The bank gets back the collateral, half of the loan.
+4. **Collect interest and repayments** — each firm has one bank, and repays its loan as soon as it has the cash.
+5. **Evaluate loans** — check that equity and revenue are enough for the new loan and what the firm owes already.
+6. **Evaluate mortgages** — apply FPC macroprudential checks (LTV, DTI, affordability stress test).
+7. **Assess foreclosures** — foreclose on mortgages with 3+ months of arrears.
+8. **Work out profit** — borrowers' interest goes to savers, apart from a margin: the markup on loans and the spread on mortgages.  Running costs take 54% of it, and bad loans come off the rest.
+9. **Update capital** — the bank keeps its profit until it has the capital that it aims for, and pays out the rest.  Mortgages count for 0.35 of their value in risk-weighted assets.
 
-Regulatory constraints follow Basel III: a minimum capital-adequacy ratio and a capital buffer above that minimum.
+Regulatory constraints follow Basel III.  A bank below the minimum capital ratio (10%) cannot lend.  Banks aim for a buffer of 2 points above it.  Deposits are what is left of a bank's loans and reserves after its capital, so its books always balance.
+
+The numbers come from UK data:
+
+- 35% of households own their home outright and 30% with a mortgage ([English Housing Survey 2023–24](https://www.gov.uk/government/statistics/chapters-for-english-housing-survey-2023-to-2024-headline-findings-on-demographics-and-household-resilience/chapter-1-profile-of-households-and-dwellings)).
+- The average new mortgage was 3.3 times the borrower's income in 2024 ([ONS](https://www.ons.gov.uk/peoplepopulationandcommunity/housing/bulletins/mortgagestatisticsuk/2025/pdf)).
+- Costs were about 54% of the income of large UK banks in 2024 ([S&P](https://spglobal.com/ratings/en/research/articles/250226-three-takeaways-from-u-k-banks-full-year-2024-results-13428003)).
 
 ### Central Bank
 
@@ -61,7 +68,7 @@ $$
 i_t = \rho \, i_{t-1} + (1-\rho) \left[ \pi^* + \phi_\pi (\pi_t - \pi^*) + \phi_y \hat{y}_t \right]
 $$
 
-where $\rho$ is the smoothing parameter, $\pi^*$ the inflation target, $\pi_t$ observed inflation, and $\hat{y}_t$ the output gap.  A lower bound prevents the rate from falling below a floor.
+where $\rho$ is the smoothing parameter, $\pi^*$ the inflation target, $\pi_t$ the rise in prices over the last year, and $\hat{y}_t$ the output gap, which the model does not measure yet and sets to zero.  A lower bound prevents the rate from falling below a floor.
 
 ### Government
 
@@ -108,7 +115,7 @@ Each simulation period follows this 16-step sequence:
 1. Government resets period flows.
 2. Central bank sets the policy rate (Taylor rule).
 3. Banks update lending rates **and mortgage rates** from the new policy rate.
-4. Credit market clears (firms borrow, defaults processed).
+4. Credit market clears (bad loans written off, interest and repayments, new loans).
 5. Firms step (plan, price, labour demand, produce, financials).
 6. Labour market clears (layoffs, separations, matching).
 7. **Banks assess foreclosures** (mortgages in arrears).
@@ -117,10 +124,12 @@ Each simulation period follows this 16-step sequence:
 10. **Housing market clears** (bilateral matching, mortgage origination).
 11. Government calculates spending.
 12. Goods market clears (demand allocated, markup adaptation).  The value of sales is GDP: firms buy nothing from each other, so it is also value added.
-13. Taxes collected (corporate and income; buyers of homes paid theirs in step 10), then profits, rents and interest paid out.
-14. Government ends period (deficit, debt) and sets its next spending ratio.
-15. Central bank observes inflation and output gap.
-16. Banks step (income calculation, capital update).
+13. Banks step (profit, capital update).
+14. Taxes collected (corporate and income; buyers of homes paid theirs in step 10), then profits, rents and interest paid out.
+15. Government ends period (deficit, debt) and sets its next spending ratio.
+16. Central bank observes inflation and output gap.
+
+All pay and rents rise by 0.5% at the start of each quarter (`pay_growth`), in line with the inflation target.
 
 ## Configuration
 

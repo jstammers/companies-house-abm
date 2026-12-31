@@ -51,7 +51,7 @@ The primary ingestion path processes bulk ZIP archives from Companies House:
 1. ZIP files downloaded from Companies House
 2. `ingest/accounts.py` reads each filing into rows, one for each period
 3. Rows cast to the Polars schema and saved, one Parquet file for each ZIP
-4. Those files joined into one, keeping the latest filing for each period
+4. Those files joined into one, sorted by company, keeping the latest filing for each period
 
 ```bash
 companies-house build ./monthly ./daily --output accounts.parquet

@@ -144,7 +144,8 @@ class TestCalibration:
     """Uses the stored UK data: unit tests cannot reach the network."""
 
     @pytest.fixture(scope="class")
-    def history(self) -> tuple[list[str], dict[str, np.ndarray]]:
+    @staticmethod
+    def history() -> tuple[list[str], dict[str, np.ndarray]]:
         return calibration.uk_history(end="2024Q4")
 
     def test_config_is_measured_from_the_period(self, history) -> None:

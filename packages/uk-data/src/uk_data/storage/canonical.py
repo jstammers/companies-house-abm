@@ -91,7 +91,7 @@ class CanonicalStore:
             else:
                 conn.execute("CREATE TABLE merged AS SELECT * FROM incoming")
 
-            result: pl.DataFrame = conn.execute(
+            result: pl.DataFrame = conn.sql(
                 "SELECT * FROM merged ORDER BY source, entity_id, timestamp"
             ).pl()
 
@@ -162,7 +162,7 @@ class CanonicalStore:
             conn.execute(f"CREATE VIEW data AS SELECT * FROM read_parquet('{path}')")
 
             if sql is not None:
-                return conn.execute(sql).pl()
+                return conn.sql(sql).pl()
 
             schema_names: list[str] = (
                 conn.execute(
@@ -184,4 +184,4 @@ class CanonicalStore:
                 clauses.append(f"timestamp <= '{end}'")
 
             where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-            return conn.execute(f"SELECT * FROM data {where}").pl()
+            return conn.sql(f"SELECT * FROM data {where}").pl()

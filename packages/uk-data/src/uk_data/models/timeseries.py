@@ -54,7 +54,7 @@ class TimeSeries:
 def _parse_timestamp(label: str) -> np.datetime64:
     normalized = label.strip()
     if not normalized:
-        return np.datetime64("NaT")
+        return np.datetime64("NaT", "D")
 
     try:
         return np.datetime64(datetime.strptime(normalized, "%d %b %Y").date())
@@ -83,4 +83,4 @@ def _parse_timestamp(label: str) -> np.datetime64:
         # Upstream APIs occasionally return free-form labels ("Q3 2024", "—")
         # that don't match any of the formats above.  Returning NaT lets the
         # caller decide what to do rather than breaking the whole fetch.
-        return np.datetime64("NaT")
+        return np.datetime64("NaT", "D")

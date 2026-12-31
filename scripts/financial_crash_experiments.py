@@ -49,6 +49,7 @@ from companies_house_abm.abm.config import (  # noqa: E402
     RiskyAssetConfig,
 )
 from companies_house_abm.abm.financial_model import FinancialSimulation  # noqa: E402
+from companies_house_abm.abm.policy import Policy  # noqa: E402
 from companies_house_abm.reporting.financial_metrics import (  # noqa: E402
     procyclicality,
     stylised_facts_report,
@@ -124,7 +125,8 @@ def run_shock(name: str, leverage: float, seed: int, frozen_haircuts: bool) -> d
     cfg = FinancialMarketConfig(
         seed=seed, investors=InvestorConfig(target_leverage_mean=leverage)
     )
-    sim = FinancialSimulation.from_config(cfg)
+    freeze = Policy(start=SHOCK_DAY, set={"margin.frozen_haircuts": True})
+    sim = FinancialSimulation.from_config(cfg, [freeze] if frozen_haircuts else [])
     shocked = [
         i
         for i, asset in enumerate(sim.assets)
@@ -133,8 +135,6 @@ def run_shock(name: str, leverage: float, seed: int, frozen_haircuts: bool) -> d
     daily_factor = (1.0 - episode.magnitude) ** (1.0 / episode.days)
 
     before = sim.run(SHOCK_DAY)
-    if frozen_haircuts:
-        sim.market.freeze_haircuts()
     price_before = np.mean([sim.assets[i].price for i in shocked])
     shares_before = sum(inv.holdings[shocked].sum() for inv in sim.investors)
     prices, discounts, shares, margin_calls, defaults = [], [], [], 0, 0

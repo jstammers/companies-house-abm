@@ -150,6 +150,7 @@ class TaylorRuleConfig:
     interest_rate_smoothing: float = 0.8
     lower_bound: float = 0.001
     upper_bound: float = 0.15
+    rate_override: float | None = None  # policy rate to set instead of the rule's
 
 
 @dataclass(frozen=True)
@@ -191,6 +192,7 @@ class LaborMarketConfig:
     matching_efficiency: float = 0.6
     separation_rate: float = 0.025  # ≈ 10 % annual at quarterly frequency
     phillips_curve_slope: float = -0.5
+    pay_growth: float = 0.0  # rise in all pay and rents from outside the model
 
 
 @dataclass(frozen=True)
@@ -268,6 +270,7 @@ class MortgageConfig:
     mortgage_risk_weight: float = 0.35
     foreclosure_threshold: int = 3
     mortgage_spread: float = 0.015
+    rate_override: float | None = None  # mortgage rate, whatever the policy rate
 
 
 @dataclass(frozen=True)
@@ -311,6 +314,7 @@ class MarginConfig:
     max_liquidation_rate: float = 0.25  # of position per day
     margin_call_multiple: float = 1.15  # slack above target before a call
     procyclical_haircuts: bool = True
+    frozen_haircuts: bool = False  # lenders keep haircuts as they are
 
 
 @dataclass(frozen=True)
@@ -372,6 +376,20 @@ class ModelConfig:
     financial_market: FinancialMarketConfig = field(
         default_factory=FinancialMarketConfig
     )
+
+
+#: Names in :class:`ModelConfig` of the settings that the toy UK economy has, too. A
+#: policy can use the short names in both models.
+SHARED_NAMES = {
+    "benefit_rate": "transfers.unemployment_benefit_ratio",
+    "capital_requirement": "banks.capital_requirement",
+    "corporate_tax": "fiscal_rule.tax_rate_corporate",
+    "government_share": "fiscal_rule.spending_gdp_ratio",
+    "income_tax": "fiscal_rule.tax_rate_income_base",
+    "inflation_target": "taylor_rule.inflation_target",
+    "max_loan_to_income": "mortgage.max_dti",
+    "mortgage_spread": "mortgage.mortgage_spread",
+}
 
 
 def _extract(raw: dict[str, Any], section: str, *keys: str) -> dict[str, Any]:

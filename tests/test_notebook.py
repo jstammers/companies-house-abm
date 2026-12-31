@@ -100,7 +100,7 @@ class TestHistoricalSimulationNotebook:
             income_growth_path=scenario.income_growth_path[:4],
             actual_hpi=scenario.actual_hpi[:4],
             actual_transactions=scenario.actual_transactions[:4],
-            regulatory_events=[],
+            policies=[],
         )
 
         hsim = HistoricalSimulation(short_scenario, base_config=config)
@@ -146,9 +146,9 @@ class TestHistoricalSimulationNotebook:
         fig, ax = plt.subplots(figsize=(10, 4))
         ax.plot(quarters, act_prices, "b-", label="Actual")
         ax.plot(quarters, sim_prices, "r--", label="Simulated")
-        for _event in scenario.regulatory_events:
-            if _event.period < len(quarters):
-                ax.axvline(_event.period, color="grey", linestyle=":", alpha=0.4)
+        for _policy in scenario.policies:
+            if _policy.start < len(quarters):
+                ax.axvline(_policy.start, color="grey", linestyle=":", alpha=0.4)
         ax.legend()
         plt.close(fig)  # prevent display in CI
 

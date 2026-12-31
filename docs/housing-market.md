@@ -234,7 +234,8 @@ mortgage rate is otherwise held at 3.5%:
 ### Historical Simulation
 
 `companies_house_abm housing simulate-historical` runs the UK from 2013 to 2024. Pay, rents,
-Bank Rate, mortgage rates and changes in the rules come from the period. Average of 20 runs:
+Bank Rate, mortgage rates and changes in the rules come from the period, as
+[policies](policies.md). Average of 20 runs:
 
 | 2013–2024 | Before the fixes | Now | Actual |
 |---|---:|---:|---:|

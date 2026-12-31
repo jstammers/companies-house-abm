@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from mesa import Agent, Model
+from companies_house_abm.abm.base import EconomyAgent
 
 if TYPE_CHECKING:
     from typing import Any
@@ -16,14 +16,11 @@ if TYPE_CHECKING:
     import numpy as np
 
     from companies_house_abm.abm.assets.mortgage import Mortgage
-    from companies_house_abm.abm.config import (
-        BankBehaviorConfig,
-        BankConfig,
-        MortgageConfig,
-    )
+    from companies_house_abm.abm.base import ConfiguredModel
+    from companies_house_abm.abm.config import ModelConfig
 
 
-class Bank(Agent):
+class Bank(EconomyAgent):
     """A bank agent.
 
     Attributes:
@@ -38,15 +35,12 @@ class Bank(Agent):
 
     def __init__(
         self,
-        model: Model,
+        model: ConfiguredModel[ModelConfig],
         *,
         capital: float = 0.0,
         reserves: float = 0.0,
         loans: float = 0.0,
         deposits: float = 0.0,
-        config: BankConfig | None = None,
-        behavior: BankBehaviorConfig | None = None,
-        mortgage_config: MortgageConfig | None = None,
     ) -> None:
         super().__init__(model)
         self.capital = capital
@@ -64,13 +58,7 @@ class Bank(Agent):
         self.mortgage_book: float = 0.0
         self.mortgage_npl: float = 0.0
         self.mortgage_rate: float = 0.04
-        #: Rate to charge whatever the policy rate, for runs that follow real data
-        self.observed_mortgage_rate: float | None = None
         self.mortgage_count: int = 0
-
-        self._config = config
-        self._behavior = behavior
-        self._mortgage_config = mortgage_config
 
     # ------------------------------------------------------------------
     # Regulatory ratios
@@ -79,12 +67,8 @@ class Bank(Agent):
     @property
     def capital_ratio(self) -> float:
         """Capital adequacy ratio (capital / risk-weighted assets)."""
-        rw = self._config.risk_weight if self._config else 1.0
-        mortgage_rw = (
-            self._mortgage_config.mortgage_risk_weight
-            if self._mortgage_config
-            else 0.35
-        )
+        rw = self.config.banks.risk_weight
+        mortgage_rw = self.config.mortgage.mortgage_risk_weight
         risk_weighted = self.loans * rw + self.mortgage_book * mortgage_rw
         if risk_weighted <= 0:
             return 1.0
@@ -100,8 +84,8 @@ class Bank(Agent):
     @property
     def meets_capital_requirement(self) -> bool:
         """Whether the bank satisfies the regulatory capital requirement."""
-        req = self._config.capital_requirement if self._config else 0.10
-        buffer = self._behavior.capital_buffer if self._behavior else 0.02
+        req = self.config.banks.capital_requirement
+        buffer = self.config.bank_behavior.capital_buffer
         return self.capital_ratio >= req + buffer
 
     # ------------------------------------------------------------------
@@ -130,8 +114,8 @@ class Bank(Agent):
 
     def _set_lending_rate(self, policy_rate: float) -> None:
         """Determine the interest rate for new loans."""
-        markup = self._behavior.base_interest_markup if self._behavior else 0.02
-        risk = self._behavior.risk_premium_sensitivity if self._behavior else 0.05
+        markup = self.config.bank_behavior.base_interest_markup
+        risk = self.config.bank_behavior.risk_premium_sensitivity
         npl_ratio = self.non_performing_loans / self.loans if self.loans > 0 else 0.0
         self.interest_rate = policy_rate + markup + risk * npl_ratio
 
@@ -183,8 +167,8 @@ class Bank(Agent):
             return False
 
         collateral_req = 0.5
-        threshold = self._behavior.lending_threshold if self._behavior else 0.3
-        noise_std = self._behavior.credit_score_noise_std if self._behavior else 0.0
+        threshold = self.config.bank_behavior.lending_threshold
+        noise_std = self.config.bank_behavior.credit_score_noise_std
 
         if borrower_revenue <= 0:
             return False
@@ -245,16 +229,15 @@ class Bank(Agent):
         """Set the mortgage rate based on the policy rate.
 
         Args:
-            policy_rate: Current central bank policy rate.  Not used if there is an
-                ``observed_mortgage_rate``.
+            policy_rate: Current central bank policy rate.  Not used if the setting
+                ``mortgage.rate_override`` gives the mortgage rate.
         """
-        if self.observed_mortgage_rate is not None:
-            self.mortgage_rate = self.observed_mortgage_rate
+        override = self.config.mortgage.rate_override
+        if override is not None:
+            self.mortgage_rate = override
             return
-        spread = (
-            self._mortgage_config.mortgage_spread if self._mortgage_config else 0.015
-        )
-        risk = self._behavior.risk_premium_sensitivity if self._behavior else 0.05
+        spread = self.config.mortgage.mortgage_spread
+        risk = self.config.bank_behavior.risk_premium_sensitivity
         npl_ratio = (
             self.mortgage_npl / self.mortgage_book if self.mortgage_book > 0 else 0.0
         )
@@ -293,7 +276,7 @@ class Bank(Agent):
     @property
     def max_ltv(self) -> float:
         """Largest loan as a share of the value of the home."""
-        return self._mortgage_config.max_ltv if self._mortgage_config else 0.90
+        return self.config.mortgage.max_ltv
 
     def max_loan(self, annual_income: float) -> float:
         """Return the largest mortgage that a borrower's income allows.
@@ -301,15 +284,11 @@ class Bank(Agent):
         It is limited by the debt-to-income cap, and by a stress test: payments at
         the current rate plus a buffer must stay below 40% of gross income.
         """
-        max_dti = self._mortgage_config.max_dti if self._mortgage_config else 4.5
-        stress_buffer = (
-            self._mortgage_config.stress_test_buffer if self._mortgage_config else 0.03
-        )
+        max_dti = self.config.mortgage.max_dti
+        stress_buffer = self.config.mortgage.stress_test_buffer
         stressed_rate = self.mortgage_rate + stress_buffer
         monthly_rate = stressed_rate / 12.0
-        term = (
-            self._mortgage_config.default_term_months if self._mortgage_config else 300
-        )
+        term = self.config.mortgage.default_term_months
         if monthly_rate > 0:
             factor = (1.0 + monthly_rate) ** term
             payment_per_pound = monthly_rate * factor / (factor - 1.0)
@@ -320,7 +299,7 @@ class Bank(Agent):
 
     def reprice(self, mortgage: Mortgage) -> None:
         """Charge the current rate on a mortgage that is not in a fixed period."""
-        fixed = self._mortgage_config.fixed_rate_period if self._mortgage_config else 24
+        fixed = self.config.mortgage.fixed_rate_period
         elapsed = mortgage.term_months - mortgage.remaining_months
         if mortgage.rate_type == "variable" or (elapsed > 0 and elapsed % fixed == 0):
             mortgage.reset_rate(self.mortgage_rate)
@@ -355,16 +334,8 @@ class Bank(Agent):
         """
         from companies_house_abm.abm.assets.mortgage import Mortgage
 
-        term = (
-            self._mortgage_config.default_term_months if self._mortgage_config else 300
-        )
-        rate_type = "fixed"
-        if self._mortgage_config:
-            rate_type = (
-                "fixed"
-                if self.random.random() < self._mortgage_config.fixed_rate_share
-                else "variable"
-            )
+        term = self.config.mortgage.default_term_months
+        fixed = self.random.random() < self.config.mortgage.fixed_rate_share
 
         mortgage = Mortgage(
             borrower_id=borrower_id,
@@ -373,7 +344,7 @@ class Bank(Agent):
             principal=loan_amount,
             outstanding=loan_amount,
             interest_rate=self.mortgage_rate,
-            rate_type=rate_type,
+            rate_type="fixed" if fixed else "variable",
             term_months=term,
             remaining_months=term,
             ltv_at_origination=(
@@ -399,9 +370,7 @@ class Bank(Agent):
         Returns:
             True if the bank decides to foreclose.
         """
-        threshold = (
-            self._mortgage_config.foreclosure_threshold if self._mortgage_config else 3
-        )
+        threshold = self.config.mortgage.foreclosure_threshold
         return mortgage.in_arrears and mortgage.arrears_months >= threshold
 
     # ------------------------------------------------------------------

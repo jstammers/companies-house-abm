@@ -570,7 +570,7 @@ def simulate_historical(
     """Run a historical UK housing market simulation.
 
     Drives the ABM with actual Bank Rate, mortgage rate, and income
-    data from the specified period, applying regulatory events
+    data from the specified period, applying the policies of the time
     (MMR, stamp duty changes, COVID measures) at their historical
     dates.  Compares simulated house prices against actual UK HPI.
 
@@ -625,18 +625,13 @@ def simulate_historical(
             bank_rate_path=scenario.bank_rate_path[s_idx : e_idx + 1],
             mortgage_rate_path=scenario.mortgage_rate_path[s_idx : e_idx + 1],
             income_growth_path=scenario.income_growth_path[s_idx : e_idx + 1],
-            regulatory_events=[
-                dc_replace(e, period=e.period - s_idx)
-                for e in scenario.regulatory_events
-                if s_idx <= e.period <= e_idx
-            ],
+            policies=[policy.delayed(-s_idx) for policy in scenario.policies],
             actual_hpi=scenario.actual_hpi[s_idx : e_idx + 1],
             actual_transactions=scenario.actual_transactions[s_idx : e_idx + 1],
         )
 
     typer.echo(
-        f"Scenario: {scenario.n_periods} periods, "
-        f"{len(scenario.regulatory_events)} regulatory events"
+        f"Scenario: {scenario.n_periods} periods, {len(scenario.policies)} policies"
     )
 
     typer.echo("Running historical simulation...")

@@ -13,7 +13,6 @@ from typing import TYPE_CHECKING
 import numpy as np
 from mesa.agent import AgentSet
 from mesa.datacollection import DataCollector
-from mesa.model import Model
 
 from companies_house_abm.abm.agents.bank import Bank
 from companies_house_abm.abm.agents.central_bank import CentralBank
@@ -21,9 +20,11 @@ from companies_house_abm.abm.agents.firm import Firm
 from companies_house_abm.abm.agents.government import Government
 from companies_house_abm.abm.agents.household import Household
 from companies_house_abm.abm.assets.property import Property
+from companies_house_abm.abm.base import ConfiguredModel
 from companies_house_abm.abm.config import (
     PERCENTILES,
     PERIODS_PER_YEAR,
+    SHARED_NAMES,
     FirmProfile,
     ModelConfig,
     load_config,
@@ -34,8 +35,11 @@ from companies_house_abm.abm.markets.housing import HousingMarket
 from companies_house_abm.abm.markets.labor import LaborMarket
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
     from pathlib import Path
     from typing import Any
+
+    from companies_house_abm.abm.policy import Policy
 
 
 @dataclass
@@ -118,7 +122,7 @@ class SimulationDataCollector(DataCollector):
         return lambda model: getattr(model.latest_record, name)
 
 
-class Simulation(Model):
+class Simulation(ConfiguredModel[ModelConfig]):
     """The top-level simulation orchestrator.
 
     Usage::
@@ -127,7 +131,8 @@ class Simulation(Model):
         result = sim.run()
 
     Attributes:
-        config: The model configuration.
+        config: The settings in force.
+        policies: Changes to the settings during the run.
         firms: List of firm agents.
         households: List of household agents.
         banks: List of bank agents.
@@ -139,10 +144,35 @@ class Simulation(Model):
         current_period: The current simulation period.
     """
 
-    def __init__(self, config: ModelConfig | None = None) -> None:
-        self.config = config or load_config()
-        seed = self.config.simulation.seed
-        super().__init__(rng=seed)
+    # Whole sections come first. A test checks that nothing else is left unread.
+    fixed_settings = frozenset(
+        {
+            "simulation",
+            "firms",
+            "households",
+            "properties",
+            "goods_market",
+            "financial_market",
+            "banks.count",
+            "banks.reserve_requirement",
+            "credit_market.collateral_requirement",
+            "firm_behavior.investment_sensitivity",
+            "firm_behavior.price_markup",
+            "firm_behavior.wage_adjustment_speed",
+            "fiscal_rule.tax_progressivity",
+            "household_behavior.reservation_wage_ratio",
+            "housing_market.rental_yield",
+            "labor_market.phillips_curve_slope",
+            "transfers.pension_ratio",
+        }
+    )
+    shared_names = SHARED_NAMES
+
+    def __init__(
+        self, config: ModelConfig | None = None, policies: Iterable[Policy] = ()
+    ) -> None:
+        config = config or load_config()
+        super().__init__(config, policies, seed=config.simulation.seed)
         self.latest_record = PeriodRecord()
         self.datacollector = SimulationDataCollector()
 
@@ -150,22 +180,18 @@ class Simulation(Model):
         self.firms: list[Firm] = []
         self.households: list[Household] = []
         self.banks: list[Bank] = []
-        self.central_bank = CentralBank(model=self, taylor_rule=self.config.taylor_rule)
-        self.government = Government(
-            model=self,
-            fiscal_rule=self.config.fiscal_rule,
-            transfers=self.config.transfers,
-        )
+        self.central_bank = CentralBank(self)
+        self.government = Government(self)
 
         # Housing assets
         self.properties: list[Property] = []
         self.mortgages: list = []  # list[Mortgage]
 
         # Markets
-        self.goods_market = GoodsMarket(config=self.config.goods_market)
-        self.labor_market = LaborMarket(config=self.config.labor_market)
-        self.credit_market = CreditMarket(config=self.config.credit_market)
-        self.housing_market = HousingMarket(config=self.config.housing_market)
+        self.goods_market = GoodsMarket(self)
+        self.labor_market = LaborMarket(self)
+        self.credit_market = CreditMarket(self)
+        self.housing_market = HousingMarket(self)
 
         self.current_period: int = 0
 
@@ -208,18 +234,21 @@ class Simulation(Model):
     # ------------------------------------------------------------------
 
     @classmethod
-    def from_config(cls, path: Path | None = None) -> Simulation:
+    def from_config(
+        cls, path: Path | None = None, policies: Iterable[Policy] = ()
+    ) -> Simulation:
         """Create a simulation from a YAML configuration file.
 
         Args:
             path: Path to configuration YAML.  Uses defaults when *None*.
+            policies: Changes to the settings during the run.
 
         Returns:
             A configured :class:`Simulation` instance with initialised
             agents.
         """
         config = load_config(path)
-        sim = cls(config)
+        sim = cls(config, policies)
         sim.initialize_agents()
         return sim
 
@@ -275,7 +304,6 @@ class Simulation(Model):
                         cash=float(cash[i]),
                         debt=0.0,
                         equity=float(capital[i] + cash[i]),
-                        behavior=cfg.firm_behavior,
                     )
                 )
                 for i in range(n_firms)
@@ -304,7 +332,6 @@ class Simulation(Model):
                         income=float(incomes[i] / 4),  # quarterly
                         wealth=float(wealths[i]),
                         mpc=float(mpcs[i]),
-                        behavior=cfg.household_behavior,
                     )
                 )
                 for i in range(n_hh)
@@ -319,9 +346,6 @@ class Simulation(Model):
                         model=self,
                         capital=float(bank_capital[i]),
                         reserves=float(bank_capital[i] * 0.1),
-                        config=cfg.banks,
-                        behavior=cfg.bank_behavior,
-                        mortgage_config=cfg.mortgage,
                     )
                 )
                 for i in range(cfg.banks.count)
@@ -575,8 +599,26 @@ class Simulation(Model):
     def step(self) -> None:
         """Execute a single simulation period using the Mesa model API."""
         self.current_period = self.steps
+        self.apply_policies()
+        self._raise_pay(self.config.labor_market.pay_growth)
         self.latest_record = self._period_step()
         self.datacollector.collect(self)
+
+    def _raise_pay(self, growth: float) -> None:
+        """Raise all pay, and rents with it.
+
+        Income is worked out from pay during the step, so it follows.
+        """
+        if growth == 0:
+            return
+        for household in self.households:
+            household.wage *= 1.0 + growth
+            household.rent *= 1.0 + growth
+        for prop in self.properties:
+            prop.rental_value *= 1.0 + growth
+        for firm in self.firms:
+            firm.wage_rate *= 1.0 + growth
+            firm.wage_bill *= 1.0 + growth
 
     def _period_step(self) -> PeriodRecord:
         """Execute a single period of the simulation.

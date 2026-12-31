@@ -7,8 +7,8 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from companies_house_abm.abm.policy import Policy
 from companies_house_abm.abm.uk_economy import (
-    Policy,
     UKEconomy,
     UKEconomyConfig,
     simulate,
@@ -73,9 +73,9 @@ class TestStartingPoint:
 
 class TestPolicy:
     def test_runs_are_identical_until_the_policy_starts(self) -> None:
-        policy = Policy(start=6, government=0.02)
+        policy = Policy(start=6, add={"government_share": 0.02})
         without = simulate(SMALL, quarters=12, seed=3)
-        treated = simulate(SMALL, quarters=12, policy=policy, seed=3)
+        treated = simulate(SMALL, quarters=12, policies=[policy], seed=3)
         for name, series in without.items():
             np.testing.assert_array_equal(series[:6], treated[name][:6])
         assert treated["gdp_real"][6:].mean() > without["gdp_real"][6:].mean()
@@ -83,28 +83,28 @@ class TestPolicy:
     @pytest.mark.parametrize(
         ("policy", "series", "sign"),
         [
-            (Policy(quarters=1, rate=0.01), "gdp_real", -1),
-            (Policy(quarters=1, rate=0.01), "unemployment", 1),
-            (Policy(government=0.01), "gdp_real", 1),
-            (Policy(government=0.01), "cpi", 1),
-            (Policy(product_tax=-0.02), "consumption_real", 1),
-            (Policy(income_tax=0.02), "consumption_real", -1),
-            (Policy(import_prices=0.2), "gdp_real", -1),
-            (Policy(import_prices=0.2), "cpi", 1),
-            (Policy(capital_requirement=0.04), "gdp_real", -1),
+            (Policy(periods=1, add={"rate_shock": 0.01}), "gdp_real", -1),
+            (Policy(periods=1, add={"rate_shock": 0.01}), "unemployment", 1),
+            (Policy(add={"government_share": 0.01}), "gdp_real", 1),
+            (Policy(add={"government_share": 0.01}), "cpi", 1),
+            (Policy(add={"product_tax": -0.02}), "consumption_real", 1),
+            (Policy(add={"income_tax": 0.02}), "consumption_real", -1),
+            (Policy(set={"import_price_rise": 0.2}), "gdp_real", -1),
+            (Policy(set={"import_price_rise": 0.2}), "cpi", 1),
+            (Policy(add={"capital_requirement": 0.04}), "gdp_real", -1),
         ],
     )
     def test_direction_in_the_second_year(
         self, policy: Policy, series: str, sign: int
     ) -> None:
-        result = policy_effect(SMALL, policy, seeds=range(12), quarters=8)
+        result = policy_effect(SMALL, [policy], seeds=range(12), quarters=8)
         effect, error = result.year(series, 2)
         assert sign * effect > 2 * error
 
     def test_capital_rules_work_through_lending(self) -> None:
-        policy = Policy(capital_requirement=0.04)
+        policy = Policy(add={"capital_requirement": 0.04})
         without = simulate(SMALL, quarters=4, seed=1)
-        treated = simulate(SMALL, quarters=4, policy=policy, seed=1)
+        treated = simulate(SMALL, quarters=4, policies=[policy], seed=1)
         assert np.all(treated["credit"] < without["credit"] - 0.05)
         assert treated["investment_real"].mean() < without["investment_real"].mean()
 

@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from companies_house_abm.abm.config import ModelConfig
 from companies_house_abm.abm.markets.base import BaseMarket
 
 if TYPE_CHECKING:
@@ -22,10 +23,10 @@ if TYPE_CHECKING:
     from companies_house_abm.abm.agents.firm import Firm
     from companies_house_abm.abm.agents.government import Government
     from companies_house_abm.abm.agents.household import Household
-    from companies_house_abm.abm.config import GoodsMarketConfig
+    from companies_house_abm.abm.base import ConfiguredModel
 
 
-class GoodsMarket(BaseMarket):
+class GoodsMarket(BaseMarket[ModelConfig]):
     """The goods market.
 
     Attributes:
@@ -35,8 +36,8 @@ class GoodsMarket(BaseMarket):
         inflation: Period-on-period price change.
     """
 
-    def __init__(self, config: GoodsMarketConfig | None = None) -> None:
-        self._config = config
+    def __init__(self, model: ConfiguredModel[ModelConfig]) -> None:
+        super().__init__(model)
         self.total_sales: float = 0.0
         self.average_price: float = 1.0
         self.excess_demand: float = 0.0

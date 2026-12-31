@@ -77,15 +77,29 @@ sim.initialize_agents()
 result = sim.run(periods=50)
 ```
 
+### Policies
+
+A policy changes settings from a given period, for a while or for good:
+
+```python
+from companies_house_abm.abm.policy import Policy
+
+tax_rise = Policy("Tax rise", start=8, periods=4, add={"income_tax": 0.02})
+sim = Simulation(config, [tax_rise])
+```
+
+See `docs/policies.md`.
+
 ## Module Structure
 
 ```
 abm/
 ├── __init__.py          # Package exports (Simulation, ModelConfig, load_config)
 ├── config.py            # Dataclass configuration and YAML loader
+├── policy.py            # Dated changes to settings, for every model
+├── base.py              # Base classes of the Mesa models and agents
 ├── model.py             # Simulation orchestrator
 ├── agents/
-│   ├── base.py          # Abstract BaseAgent class
 │   ├── firm.py          # Firm agent
 │   ├── household.py     # Household agent
 │   ├── bank.py          # Bank agent (incl. mortgage lending)

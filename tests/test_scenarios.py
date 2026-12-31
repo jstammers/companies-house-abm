@@ -6,33 +6,12 @@ from unittest.mock import patch
 
 import pytest
 
-from companies_house_abm.abm.scenarios import HistoricalScenario, RegulatoryEvent
+from companies_house_abm.abm.scenarios import HistoricalScenario
 from companies_house_abm.calibration.scenarios import (
     _compute_growth_rates,
     _series_to_values,
     build_uk_2013_2024,
 )
-
-
-class TestRegulatoryEvent:
-    def test_event_creation(self):
-
-        event = RegulatoryEvent(
-            period=5,
-            quarter="2014Q2",
-            description="MMR",
-            mortgage_overrides={"max_dti": 4.5},
-        )
-        assert event.period == 5
-        assert event.quarter == "2014Q2"
-        assert event.mortgage_overrides == {"max_dti": 4.5}
-        assert event.housing_overrides == {}
-
-    def test_event_frozen(self):
-
-        event = RegulatoryEvent(period=0, quarter="2013Q1", description="x")
-        with pytest.raises(AttributeError):
-            event.period = 10  # type: ignore[misc]
 
 
 class TestHistoricalScenario:
@@ -143,15 +122,17 @@ class TestBuildUk2013_2024:
         assert len(scenario.actual_hpi) == 48
         assert scenario.actual_hpi[0] == pytest.approx(155_385, rel=0.01)
 
-    def test_regulatory_events(self):
+    def test_policies(self):
 
         scenario = build_uk_2013_2024()
-        assert len(scenario.regulatory_events) > 0
-        # Events should be sorted by period
-        periods = [e.period for e in scenario.regulatory_events]
-        assert periods == sorted(periods)
-        # All event periods should be within simulation range
-        assert all(0 <= e.period < 48 for e in scenario.regulatory_events)
+        starts = {
+            scenario.quarter_labels[policy.start]: policy.name
+            for policy in scenario.policies
+        }
+        assert list(starts) == sorted(starts)
+        assert "Help to Buy" in starts["2013Q2"]
+        assert "stamp duty holiday" in starts["2020Q3"]
+        assert "Stamp duty holiday ends" in starts["2021Q4"]
 
     def test_initial_average_price(self):
 

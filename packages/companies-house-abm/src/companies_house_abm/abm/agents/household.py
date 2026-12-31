@@ -8,18 +8,18 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from mesa import Agent, Model
-
+from companies_house_abm.abm.base import EconomyAgent
 from companies_house_abm.abm.config import MONTHS_PER_PERIOD
 
 if TYPE_CHECKING:
     from typing import Any
 
     from companies_house_abm.abm.assets.mortgage import Mortgage
-    from companies_house_abm.abm.config import HouseholdBehaviorConfig
+    from companies_house_abm.abm.base import ConfiguredModel
+    from companies_house_abm.abm.config import ModelConfig
 
 
-class Household(Agent):
+class Household(EconomyAgent):
     """A household agent.
 
     Attributes:
@@ -37,7 +37,7 @@ class Household(Agent):
 
     def __init__(
         self,
-        model: Model,
+        model: ConfiguredModel[ModelConfig],
         *,
         income: float = 0.0,
         wealth: float = 0.0,
@@ -45,7 +45,6 @@ class Household(Agent):
         employed: bool = False,
         employer_id: str | None = None,
         wage: float = 0.0,
-        behavior: HouseholdBehaviorConfig | None = None,
     ) -> None:
         super().__init__(model)
         self.income = income
@@ -75,8 +74,6 @@ class Household(Agent):
         self.wants_to_buy: bool = False
         self.wants_to_sell: bool = False
         self.months_searching: int = 0
-
-        self._behavior = behavior
 
     # ------------------------------------------------------------------
     # Step logic
@@ -108,7 +105,7 @@ class Household(Agent):
         self._update_expected_income()
 
     def _update_expected_income(self) -> None:
-        alpha = self._behavior.expectation_adaptation_speed if self._behavior else 0.3
+        alpha = self.config.household_behavior.expectation_adaptation_speed
         self.expected_income += alpha * (self.income - self.expected_income)
 
     def _make_housing_payment(self) -> None:
@@ -146,7 +143,7 @@ class Household(Agent):
         consumption smoothing: a temporarily unemployed household does not
         immediately cut spending to zero if it expects to be re-employed soon.
         """
-        smoothing = self._behavior.consumption_smoothing if self._behavior else 0.7
+        smoothing = self.config.household_behavior.consumption_smoothing
         tax = self.income_tax_rate * (self.income + self.housing_payment)
         expected = (1.0 - self.income_tax_rate) * self.expected_income
         # Consumption out of expected income and a fraction of wealth
@@ -246,7 +243,7 @@ class Household(Agent):
         """
         if self.employed:
             return False
-        intensity = self._behavior.job_search_intensity if self._behavior else 0.3
+        intensity = self.config.household_behavior.job_search_intensity
         if rng is not None:
             return bool(rng.random() < intensity)
         return True  # deterministic when no rng

@@ -2,19 +2,20 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 import pytest
-from mesa import Model
 
 from companies_house_abm.abm.agents.bank import Bank
 from companies_house_abm.abm.agents.firm import Firm
 from companies_house_abm.abm.agents.government import Government
 from companies_house_abm.abm.agents.household import Household
+from companies_house_abm.abm.base import ConfiguredModel
 from companies_house_abm.abm.config import (
-    BankBehaviorConfig,
-    BankConfig,
     CreditMarketConfig,
     LaborMarketConfig,
+    ModelConfig,
 )
 from companies_house_abm.abm.markets.credit import CreditMarket
 from companies_house_abm.abm.markets.goods import GoodsMarket
@@ -25,8 +26,9 @@ from companies_house_abm.abm.markets.labor import LaborMarket
 # ---------------------------------------------------------------------------
 
 
-def _model() -> Model:
-    return Model()
+def _model(**settings: Any) -> ConfiguredModel[ModelConfig]:
+    """A model without agents, to give the settings."""
+    return ConfiguredModel(ModelConfig(**settings))
 
 
 def _make_firms(n: int = 3) -> list[Firm]:
@@ -69,8 +71,6 @@ def _make_banks(n: int = 2) -> list[Bank]:
             reserves=100_000.0,
             loans=500_000.0,
             deposits=400_000.0,
-            config=BankConfig(),
-            behavior=BankBehaviorConfig(),
         )
         for i in range(n)
     ]
@@ -83,12 +83,12 @@ def _make_banks(n: int = 2) -> list[Bank]:
 
 class TestGoodsMarket:
     def test_init(self):
-        market = GoodsMarket()
+        market = GoodsMarket(_model())
         assert market.total_sales == 0.0
         assert market.average_price == 1.0
 
     def test_clear_no_agents(self):
-        market = GoodsMarket()
+        market = GoodsMarket(_model())
         market.set_agents([], [])
         state = market.clear()
         assert state["total_sales"] == 0.0
@@ -100,7 +100,7 @@ class TestGoodsMarket:
         for hh in households:
             hh.consumption = 100.0
 
-        market = GoodsMarket()
+        market = GoodsMarket(_model())
         market.set_agents(firms, households)
         state = market.clear()
         assert state["total_sales"] > 0
@@ -116,7 +116,7 @@ class TestGoodsMarket:
         for hh in households:
             hh.consumption = 500.0
 
-        market = GoodsMarket()
+        market = GoodsMarket(_model())
         market.set_agents(firms, households)
         market.clear()
         # Firm turnover should be updated
@@ -130,7 +130,7 @@ class TestGoodsMarket:
         gov = Government(_model())
         gov.expenditure = 500.0
 
-        market = GoodsMarket()
+        market = GoodsMarket(_model())
         market.set_agents(firms, households, gov)
         state = market.clear()
         assert state["total_sales"] > 0
@@ -146,7 +146,7 @@ class TestGoodsMarket:
         for hh in households:
             hh.consumption = 50.0
 
-        market = GoodsMarket()
+        market = GoodsMarket(_model())
         market.set_agents(firms, households)
         market.clear()
         # Bankrupt firm's inventory should be unchanged
@@ -159,7 +159,7 @@ class TestGoodsMarket:
         (buyer,) = _make_households(1)
         buyer.consumption = 900.0
 
-        market = GoodsMarket()
+        market = GoodsMarket(_model())
         market.set_agents([small, large], [buyer])
         market.clear()
         assert small.turnover == pytest.approx(9.0)
@@ -172,7 +172,7 @@ class TestGoodsMarket:
         gov = Government(_model())
         gov.expenditure = 500.0
 
-        market = GoodsMarket()
+        market = GoodsMarket(_model())
         market.set_agents(firms, [buyer], gov)
         market.clear()
         assert firms[0].turnover == pytest.approx(1000.0)
@@ -191,7 +191,7 @@ class TestGoodsMarket:
         for hh in households:
             hh.consumption = 100.0
 
-        market = GoodsMarket()
+        market = GoodsMarket(_model())
         market.set_agents(firms, households)
         # First clearing sets baseline
         market.clear()
@@ -204,7 +204,7 @@ class TestGoodsMarket:
         assert isinstance(state["inflation"], float)
 
     def test_get_state(self):
-        market = GoodsMarket()
+        market = GoodsMarket(_model())
         state = market.get_state()
         assert "total_sales" in state
         assert "average_price" in state
@@ -219,12 +219,12 @@ class TestGoodsMarket:
 
 class TestLaborMarket:
     def test_init(self):
-        market = LaborMarket()
+        market = LaborMarket(_model())
         assert market.total_employed == 0
         assert market.unemployment_rate == 0.0
 
     def test_clear_no_agents(self):
-        market = LaborMarket()
+        market = LaborMarket(_model())
         market.set_agents([], [])
         state = market.clear()
         assert state["total_employed"] == 0
@@ -236,7 +236,7 @@ class TestLaborMarket:
             f.vacancies = 3
 
         households = _make_households(5)
-        market = LaborMarket()
+        market = LaborMarket(_model())
         market.set_agents(firms, households)
         state = market.clear()
 
@@ -256,7 +256,7 @@ class TestLaborMarket:
 
         rng = np.random.default_rng(42)
         config = LaborMarketConfig(matching_efficiency=0.5, separation_rate=0.1)
-        market = LaborMarket(config=config)
+        market = LaborMarket(_model(labor_market=config))
         market.set_agents(firms, households, rng)
         state = market.clear()
         assert "unemployment_rate" in state
@@ -271,7 +271,7 @@ class TestLaborMarket:
         households = _make_households(6)
         rng = np.random.default_rng(42)
         config = LaborMarketConfig(matching_efficiency=1.0, separation_rate=0.0)
-        market = LaborMarket(config=config)
+        market = LaborMarket(_model(labor_market=config))
         market.set_agents(firms, households, rng)
         state = market.clear()
         assert state["total_matches"] > 0
@@ -288,7 +288,9 @@ class TestLaborMarket:
             employer = shrinking if i < 10 else failed
             household.become_employed(str(employer.unique_id), 1000.0 + i)
 
-        market = LaborMarket(LaborMarketConfig(separation_rate=0.0))
+        market = LaborMarket(
+            _model(labor_market=LaborMarketConfig(separation_rate=0.0))
+        )
         market.set_agents([shrinking, failed], households, np.random.default_rng(0))
         market.clear()
         employed = [h for h in households if h.employed]
@@ -303,13 +305,13 @@ class TestLaborMarket:
 
         households = _make_households(5)
         rng = np.random.default_rng(42)
-        market = LaborMarket()
+        market = LaborMarket(_model())
         market.set_agents(firms, households, rng)
         state = market.clear()
         assert state["total_matches"] == 0
 
     def test_get_state(self):
-        market = LaborMarket()
+        market = LaborMarket(_model())
         state = market.get_state()
         expected = {
             "total_employed",
@@ -329,11 +331,11 @@ class TestLaborMarket:
 
 class TestCreditMarket:
     def test_init(self):
-        market = CreditMarket()
+        market = CreditMarket(_model())
         assert market.total_lending == 0.0
 
     def test_clear_no_agents(self):
-        market = CreditMarket()
+        market = CreditMarket(_model())
         market.set_agents([], [])
         state = market.clear()
         assert state["total_lending"] == 0.0
@@ -341,7 +343,7 @@ class TestCreditMarket:
     def test_clear_no_credit_needed(self):
         firms = _make_firms(3)
         banks = _make_banks(1)
-        market = CreditMarket()
+        market = CreditMarket(_model())
         market.set_agents(firms, banks)
         state = market.clear()
         assert state["total_applications"] == 0
@@ -353,7 +355,7 @@ class TestCreditMarket:
         banks = _make_banks(1)
         banks[0].interest_rate = 0.05
 
-        market = CreditMarket()
+        market = CreditMarket(_model())
         market.set_agents(firms, banks)
         state = market.clear()
         assert state["total_applications"] >= 1
@@ -367,7 +369,7 @@ class TestCreditMarket:
         banks[0].interest_rate = 0.05
 
         config = CreditMarketConfig(rationing=True)
-        market = CreditMarket(config=config)
+        market = CreditMarket(_model(credit_market=config))
         market.set_agents(firms, banks)
         state = market.clear()
         assert state["total_rejections"] >= 0
@@ -381,7 +383,7 @@ class TestCreditMarket:
         banks[0].interest_rate = 0.05
 
         config = CreditMarketConfig(rationing=False)
-        market = CreditMarket(config=config)
+        market = CreditMarket(_model(credit_market=config))
         market.set_agents(firms, banks)
         state = market.clear()
         # Without rationing, loan should still go through
@@ -393,14 +395,14 @@ class TestCreditMarket:
         firms[0].bankrupt = True
 
         banks = _make_banks(1)
-        market = CreditMarket()
+        market = CreditMarket(_model())
         market.set_agents(firms, banks)
         state = market.clear()
         # Bankrupt firm shouldn't apply
         assert state["total_applications"] == 0
 
     def test_get_state(self):
-        market = CreditMarket()
+        market = CreditMarket(_model())
         state = market.get_state()
         expected = {
             "total_lending",

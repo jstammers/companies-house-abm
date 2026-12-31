@@ -21,6 +21,7 @@ from companies_house_abm.abm.config import (
 )
 from companies_house_abm.abm.financial_model import FinancialSimulation
 from companies_house_abm.abm.markets.funding import compute_haircuts
+from companies_house_abm.abm.policy import Policy
 from companies_house_abm.reporting.financial_metrics import (
     autocorrelation,
     excess_kurtosis,
@@ -129,7 +130,6 @@ class TestLeveragedInvestor:
         inv.opening_holdings = inv.holdings.copy()
         inv.net_debt = 0.0
         inv.defaulted = False
-        inv._config = None
         return inv
 
     def test_equity_and_leverage_identities(self):
@@ -291,10 +291,10 @@ class TestFinancialSimulation:
         shock_day, shock_days = 30, 4
 
         def fire_sale_discount(seed: int, frozen: bool) -> float:
-            sim = FinancialSimulation.from_config(_stress_config(seed))
+            freeze = Policy(start=shock_day, set={"margin.frozen_haircuts": True})
+            policies = [freeze] if frozen else []
+            sim = FinancialSimulation.from_config(_stress_config(seed), policies)
             sim.run(shock_day)
-            if frozen:
-                sim.market.freeze_haircuts()
             discounts = []
             for day in range(20):
                 if day < shock_days:

@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from companies_house_abm.abm.config import FinancialMarketConfig
 from companies_house_abm.abm.markets.base import BaseMarket
 from companies_house_abm.abm.markets.funding import compute_haircuts
 
@@ -24,20 +25,19 @@ if TYPE_CHECKING:
     from companies_house_abm.abm.agents.dealer import Dealer
     from companies_house_abm.abm.agents.investor import LeveragedInvestor
     from companies_house_abm.abm.assets.security import RiskyAsset
-    from companies_house_abm.abm.config import FinancialMarketConfig
+    from companies_house_abm.abm.base import ConfiguredModel
 
 
-class AssetMarket(BaseMarket):
+class AssetMarket(BaseMarket[FinancialMarketConfig]):
     """Clears the leveraged-investor / dealer market on a daily clock."""
 
-    def __init__(self, config: FinancialMarketConfig) -> None:
-        self._config = config
+    def __init__(self, model: ConfiguredModel[FinancialMarketConfig]) -> None:
+        super().__init__(model)
         self.assets: list[RiskyAsset] = []
         self.investors: list[LeveragedInvestor] = []
         self.dealer: Dealer | None = None
         self._day = 0
         self._last_state: dict = {}
-        self._haircuts_frozen = False
 
     def set_agents(
         self,
@@ -82,7 +82,7 @@ class AssetMarket(BaseMarket):
         Any shock applied directly to ``fundamental_value`` between steps is
         priced in at the same point as this news.
         """
-        cfg = self._config.assets
+        cfg = self.config.assets
         common_shock = rng.normal(0.0, cfg.fundamental_vol) * np.sqrt(
             cfg.common_factor_share
         )
@@ -94,19 +94,11 @@ class AssetMarket(BaseMarket):
             asset.fundamental_value *= 1.0 + drift
             asset.fundamental_value = max(asset.fundamental_value, 1e-6)
 
-    def freeze_haircuts(self) -> None:
-        """Hold haircuts at their current level from now on.
-
-        Used for the M2 counterfactual: two runs share one history up to a
-        shock, then only one of them lets haircuts respond to it.
-        """
-        self._haircuts_frozen = True
-
     def _update_haircuts(self) -> None:
         """Step 3: lenders set procyclical haircuts (M2)."""
-        if self._haircuts_frozen:
+        cfg = self.config.margin
+        if cfg.frozen_haircuts:
             return
-        cfg = self._config.margin
         vol = self._volatility()
         haircuts = compute_haircuts(
             vol,
@@ -120,13 +112,13 @@ class AssetMarket(BaseMarket):
 
     def _digest_flow(self) -> None:
         """Slow capital and dealers work off part of past order flow (M5)."""
-        cfg = self._config.liquidity
+        cfg = self.config.liquidity
         for asset in self.assets:
             asset.digest_flow(cfg.resiliency, cfg.slow_resiliency)
 
     def _reprice(self) -> None:
         """Set prices from fundamentals and undigested order flow (M4)."""
-        cfg = self._config.liquidity
+        cfg = self.config.liquidity
         for asset in self.assets:
             asset.reprice(cfg.impact_coefficient, cfg.persistent_impact_share)
 
@@ -145,8 +137,8 @@ class AssetMarket(BaseMarket):
         forced_only: bool,
     ) -> np.ndarray:
         """Step 6-7: solvency check, then forced or voluntary orders."""
-        margin_cfg = self._config.margin
-        investor_cfg = self._config.investors
+        margin_cfg = self.config.margin
+        investor_cfg = self.config.investors
         orders = np.zeros((len(self.investors), self.n_assets))
         for i, inv in enumerate(self.investors):
             forced = inv.forced_orders(
@@ -216,7 +208,7 @@ class AssetMarket(BaseMarket):
         self._update_haircuts()
 
         cascade_iterations_used = 0
-        for iteration in range(self._config.liquidity.cascade_iterations):
+        for iteration in range(self.config.liquidity.cascade_iterations):
             prices = self._prices()
             haircuts = self._haircuts()
             mispricing = np.array([a.mispricing for a in self.assets])
@@ -237,8 +229,8 @@ class AssetMarket(BaseMarket):
         returns = np.array([a.daily_return for a in self.assets])
         for asset in self.assets:
             asset.update_volatility(
-                self._config.assets.volatility_ewma_lambda,
-                self._config.assets.volatility_floor,
+                self.config.assets.volatility_ewma_lambda,
+                self.config.assets.volatility_floor,
             )
             asset.roll()
 
@@ -261,7 +253,7 @@ class AssetMarket(BaseMarket):
             agg_leverage = float(gross[solvent].sum() / equities[solvent].sum())
         else:
             agg_leverage = float("nan")
-        multiple = self._config.margin.margin_call_multiple
+        multiple = self.config.margin.margin_call_multiple
         n_margin_calls = sum(
             1
             for inv in self.investors

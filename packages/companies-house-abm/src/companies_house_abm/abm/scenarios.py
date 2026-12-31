@@ -1,9 +1,9 @@
 """Historical scenario definitions for the UK housing market ABM.
 
 A :class:`HistoricalScenario` bundles exogenous time-series inputs
-(Bank Rate, mortgage rates, income growth) with a timeline of
-regulatory events (FPC caps, stamp duty changes) so that the
-simulation can be driven by actual UK data.
+(Bank Rate, mortgage rates, income growth) with the policies of the
+time (FPC caps, stamp duty changes) so that the simulation can be
+driven by actual UK data.
 
 This module only defines the inputs the model accepts. Scenarios are built from
 data in :mod:`companies_house_abm.calibration.scenarios`.
@@ -13,33 +13,10 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING
 
-
-@dataclass(frozen=True)
-class RegulatoryEvent:
-    """A dated change to mortgage or housing config parameters.
-
-    Each event is applied at the start of the given simulation period
-    by the :class:`~companies_house_abm.abm.historical_simulation.HistoricalSimulation`
-    runner, which uses ``dataclasses.replace()`` to update the relevant
-    frozen config dataclass.
-
-    Attributes:
-        period: Simulation period index (0-based) when the event takes effect.
-        quarter: Calendar quarter label (e.g. ``"2014Q2"``), for documentation.
-        description: Human-readable description of the regulatory change.
-        mortgage_overrides: Fields to override on
-            :class:`~companies_house_abm.abm.config.MortgageConfig`.
-        housing_overrides: Fields to override on
-            :class:`~companies_house_abm.abm.config.HousingMarketConfig`.
-    """
-
-    period: int
-    quarter: str
-    description: str
-    mortgage_overrides: dict[str, Any] = field(default_factory=dict)
-    housing_overrides: dict[str, Any] = field(default_factory=dict)
+if TYPE_CHECKING:
+    from companies_house_abm.abm.policy import Policy
 
 
 @dataclass(frozen=True)
@@ -59,7 +36,7 @@ class HistoricalScenario:
         mortgage_rate_path: Effective mortgage rate as decimal fractions.
         income_growth_path: Quarter-on-quarter nominal earnings growth
             as decimal fractions (e.g. 0.005 for 0.5% quarterly growth).
-        regulatory_events: Dated regulatory/policy changes, sorted by period.
+        policies: Changes to rules and taxes at their dates, sorted by start.
         actual_hpi: Actual UK average house prices per quarter (for validation).
         actual_transactions: Actual residential transactions per quarter.
         data_quality: Where each input series came from: ``"live"``,
@@ -73,7 +50,7 @@ class HistoricalScenario:
     bank_rate_path: list[float]
     mortgage_rate_path: list[float]
     income_growth_path: list[float]
-    regulatory_events: list[RegulatoryEvent] = field(default_factory=list)
+    policies: list[Policy] = field(default_factory=list)
     actual_hpi: list[float] = field(default_factory=list)
     actual_transactions: list[int] = field(default_factory=list)
     data_quality: dict[str, str] = field(default_factory=dict)

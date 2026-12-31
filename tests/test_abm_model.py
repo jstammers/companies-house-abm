@@ -237,7 +237,7 @@ class TestHousingIntegration:
         assert len(result.house_price_series) == 3
         assert all(p > 0 for p in result.house_price_series)
 
-    def test_banks_have_mortgage_config(self):
+    def test_banks_lend_by_the_settings_of_the_model(self):
         sim = Simulation.from_config()
         for bank in sim.banks:
-            assert bank._mortgage_config is not None
+            assert bank.max_ltv == sim.config.mortgage.max_ltv

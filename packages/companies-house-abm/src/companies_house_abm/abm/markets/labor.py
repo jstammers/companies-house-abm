@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from companies_house_abm.abm.config import ModelConfig
 from companies_house_abm.abm.markets.base import BaseMarket
 
 if TYPE_CHECKING:
@@ -19,10 +20,10 @@ if TYPE_CHECKING:
 
     from companies_house_abm.abm.agents.firm import Firm
     from companies_house_abm.abm.agents.household import Household
-    from companies_house_abm.abm.config import LaborMarketConfig
+    from companies_house_abm.abm.base import ConfiguredModel
 
 
-class LaborMarket(BaseMarket):
+class LaborMarket(BaseMarket[ModelConfig]):
     """The labor market.
 
     Attributes:
@@ -34,8 +35,8 @@ class LaborMarket(BaseMarket):
         total_separations: Separations this period.
     """
 
-    def __init__(self, config: LaborMarketConfig | None = None) -> None:
-        self._config = config
+    def __init__(self, model: ConfiguredModel[ModelConfig]) -> None:
+        super().__init__(model)
         self.total_employed: int = 0
         self.total_unemployed: int = 0
         self.unemployment_rate: float = 0.0
@@ -106,7 +107,7 @@ class LaborMarket(BaseMarket):
 
     def _exogenous_separations(self) -> None:
         """Randomly separate some employed workers from their firms."""
-        sep_rate = self._config.separation_rate if self._config else 0.05
+        sep_rate = self.config.labor_market.separation_rate
 
         for hh in self._households:
             if not hh.employed:
@@ -132,8 +133,8 @@ class LaborMarket(BaseMarket):
         Returns:
             Number of new matches formed.
         """
-        efficiency = self._config.matching_efficiency if self._config else 0.3
-        stickiness = self._config.wage_stickiness if self._config else 0.8
+        efficiency = self.config.labor_market.matching_efficiency
+        stickiness = self.config.labor_market.wage_stickiness
 
         # Collect firms with vacancies
         hiring_firms = [f for f in self._firms if f.vacancies > 0 and not f.bankrupt]

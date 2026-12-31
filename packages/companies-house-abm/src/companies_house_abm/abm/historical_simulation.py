@@ -1,12 +1,9 @@
 """Historical simulation runner for the UK housing market ABM.
 
-The :class:`HistoricalSimulation` wraps the core :class:`Simulation` and
-injects time-varying exogenous inputs (Bank Rate, mortgage rates, income
-growth, regulatory events) period-by-period from a
-:class:`~companies_house_abm.abm.scenarios.HistoricalScenario`.
-
-The core ``Simulation.step()`` is **not modified** — all injection happens
-before each step by setting the state that the step reads.
+The :class:`HistoricalSimulation` runs the core :class:`Simulation` with the inputs
+of a :class:`~companies_house_abm.abm.scenarios.HistoricalScenario`: Bank Rate,
+mortgage rates, growth in pay, and the rules and taxes of the time.  All of them are
+:class:`~companies_house_abm.abm.policy.Policy` objects.
 
 Usage::
 
@@ -21,7 +18,6 @@ Usage::
 
 from __future__ import annotations
 
-import logging
 import math
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
@@ -31,11 +27,10 @@ from companies_house_abm.abm.config import (
     load_config,
 )
 from companies_house_abm.abm.model import PeriodRecord, Simulation
+from companies_house_abm.abm.policy import follow
 
 if TYPE_CHECKING:
     from companies_house_abm.abm.scenarios import HistoricalScenario
-
-logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -160,9 +155,8 @@ class HistoricalSimulation:
     1. Configures the :class:`Simulation` with initial conditions matching
        the scenario's start quarter.
     2. Disables the Taylor rule so the Bank Rate is set exogenously.
-    3. Before each ``step()``, injects the historical Bank Rate, mortgage
-       rate, income growth, and any regulatory events scheduled for that
-       period.
+    3. Turns the paths of Bank Rate, the mortgage rate and pay into policies, next to
+       the ones for the rules and taxes of the time.
 
     Args:
         scenario: The historical scenario to run.
@@ -176,22 +170,19 @@ class HistoricalSimulation:
         base_config: ModelConfig | None = None,
     ) -> None:
         self.scenario = scenario
-        self._base_config = base_config or load_config()
-
-        # Prepare config with initial conditions
-        self._config = self._calibrate_initial_conditions()
-        self._sim = Simulation(self._config)
+        policies = [
+            *scenario.policies,
+            *follow("taylor_rule.rate_override", scenario.bank_rate_path),
+            *follow("mortgage.rate_override", scenario.mortgage_rate_path),
+            *follow("labor_market.pay_growth", scenario.income_growth_path),
+        ]
+        config = self._calibrate_initial_conditions(base_config or load_config())
+        self._sim = Simulation(config, policies)
         self._sim.initialize_agents()
 
-        # Pre-index regulatory events by period for fast lookup
-        self._events_by_period: dict[int, list] = {}
-        for event in scenario.regulatory_events:
-            self._events_by_period.setdefault(event.period, []).append(event)
-
-    def _calibrate_initial_conditions(self) -> ModelConfig:
+    def _calibrate_initial_conditions(self, cfg: ModelConfig) -> ModelConfig:
         """Set initial config to match the scenario's start quarter."""
         scenario = self.scenario
-        cfg = self._base_config
 
         # Start from the house prices and the pay of the time
         props = replace(cfg.properties, average_price=scenario.initial_average_price)
@@ -230,98 +221,15 @@ class HistoricalSimulation:
             A :class:`HistoricalResult` with simulated and actual data.
         """
         scenario = self.scenario
-        sim = self._sim
-        records: list[PeriodRecord] = []
-
-        for t in range(scenario.n_periods):
-            # 1. Inject exogenous Bank Rate
-            if t < len(scenario.bank_rate_path):
-                sim.central_bank.policy_rate = scenario.bank_rate_path[t]
-                sim.central_bank._previous_rate = scenario.bank_rate_path[t]
-
-            # 2. Apply regulatory events for this period
-            self._apply_regulatory_events(t)
-
-            # 3. Raise wages in line with earnings, and rents with them. Income is
-            # worked out from wages in the step, so changing it would do nothing.
-            if t < len(scenario.income_growth_path):
-                growth = 1.0 + scenario.income_growth_path[t]
-                for hh in sim.households:
-                    hh.wage *= growth
-                    hh.rent *= growth
-                for prop in sim.properties:
-                    prop.rental_value *= growth
-                for firm in sim.firms:
-                    firm.wage_rate *= growth
-                    firm.wage_bill *= growth
-
-            # 4. Charge the mortgage rate of the time, instead of the one that
-            # banks would work out from Bank Rate during the step
-            if t < len(scenario.mortgage_rate_path):
-                for bank in sim.banks:
-                    bank.observed_mortgage_rate = scenario.mortgage_rate_path[t]
-
-            # 5. Run the simulation step
-            sim.step()
-            record = sim.latest_record
-
-            records.append(record)
-
-            if t % 4 == 0:
-                quarter = (
-                    scenario.quarter_labels[t]
-                    if t < len(scenario.quarter_labels)
-                    else f"P{t}"
-                )
-                logger.info(
-                    "Period %d (%s): price=%.0f, txns=%d, rate=%.2f%%",
-                    t,
-                    quarter,
-                    record.average_house_price,
-                    record.housing_transactions,
-                    record.policy_rate * 100,
-                )
-
         return HistoricalResult(
             scenario_name=scenario.name,
             quarter_labels=scenario.quarter_labels,
-            records=records,
+            records=self._sim.run(scenario.n_periods).records,
             actual_hpi=scenario.actual_hpi,
             actual_transactions=scenario.actual_transactions,
             bank_rate_input=scenario.bank_rate_path,
             mortgage_rate_input=scenario.mortgage_rate_path,
         )
-
-    def _apply_regulatory_events(self, period: int) -> None:
-        """Apply any regulatory events scheduled for *period*."""
-        events = self._events_by_period.get(period, [])
-        if not events:
-            return
-
-        sim = self._sim
-        for event in events:
-            logger.info(
-                "Period %d (%s): %s",
-                period,
-                event.quarter,
-                event.description,
-            )
-
-            # Apply mortgage config overrides
-            if event.mortgage_overrides:
-                new_mortgage = replace(sim.config.mortgage, **event.mortgage_overrides)
-                sim.config = replace(sim.config, mortgage=new_mortgage)
-                # Update bank references
-                for bank in sim.banks:
-                    bank._mortgage_config = new_mortgage
-
-            # Apply housing market config overrides
-            if event.housing_overrides:
-                new_housing = replace(
-                    sim.config.housing_market, **event.housing_overrides
-                )
-                sim.config = replace(sim.config, housing_market=new_housing)
-                sim.housing_market._config = new_housing
 
 
 # ---------------------------------------------------------------------------

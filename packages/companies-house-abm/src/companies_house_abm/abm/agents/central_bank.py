@@ -8,49 +8,48 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from mesa import Agent, Model
+from companies_house_abm.abm.base import EconomyAgent
 
 if TYPE_CHECKING:
     from typing import Any
 
-    from companies_house_abm.abm.config import TaylorRuleConfig
+    from companies_house_abm.abm.base import ConfiguredModel
+    from companies_house_abm.abm.config import ModelConfig
 
 
-class CentralBank(Agent):
+class CentralBank(EconomyAgent):
     """The central bank agent.
 
     Attributes:
         policy_rate: Current base interest rate.
-        inflation_target: Target annual inflation rate.
         current_inflation: Most recent observed inflation.
         output_gap: Deviation of output from potential.
         reserves_supplied: Total reserves injected into banking system.
     """
 
-    def __init__(
-        self,
-        model: Model,
-        *,
-        taylor_rule: TaylorRuleConfig | None = None,
-    ) -> None:
+    def __init__(self, model: ConfiguredModel[ModelConfig]) -> None:
         super().__init__(model)
-        self._taylor = taylor_rule
-
-        target = self._taylor.inflation_target if self._taylor else 0.02
-        self.policy_rate: float = target
-        self.inflation_target: float = target
-        self.current_inflation: float = target
+        self.policy_rate: float = self.inflation_target
+        self.current_inflation: float = self.inflation_target
         self.output_gap: float = 0.0
         self.reserves_supplied: float = 0.0
-        self._previous_rate: float = self.policy_rate
+
+    @property
+    def inflation_target(self) -> float:
+        """Target annual inflation rate."""
+        return self.config.taylor_rule.inflation_target
 
     # ------------------------------------------------------------------
     # Step logic
     # ------------------------------------------------------------------
 
     def step(self) -> None:
-        """Set the policy rate using a Taylor rule."""
-        self._set_policy_rate()
+        """Set the policy rate with a Taylor rule, unless a setting overrides it."""
+        override = self.config.taylor_rule.rate_override
+        if override is not None:
+            self.policy_rate = override
+        else:
+            self._set_policy_rate()
 
     def update_observations(self, inflation: float, output_gap: float) -> None:
         """Update the central bank's view of the economy.
@@ -64,27 +63,22 @@ class CentralBank(Agent):
 
     def _set_policy_rate(self) -> None:
         """Apply the Taylor rule to determine the policy rate."""
-        if self._taylor and not self._taylor.active:
+        rule = self.config.taylor_rule
+        if not rule.active:
             return
 
-        pi_coef = self._taylor.inflation_coefficient if self._taylor else 1.5
-        y_coef = self._taylor.output_gap_coefficient if self._taylor else 0.5
-        smoothing = self._taylor.interest_rate_smoothing if self._taylor else 0.8
-        lower = self._taylor.lower_bound if self._taylor else 0.001
-
         # Standard Taylor rule
+        inflation_gap = self.current_inflation - self.inflation_target
         target_rate = (
             self.inflation_target
-            + pi_coef * (self.current_inflation - self.inflation_target)
-            + y_coef * self.output_gap
+            + rule.inflation_coefficient * inflation_gap
+            + rule.output_gap_coefficient * self.output_gap
         )
 
         # Interest-rate smoothing
-        smoothed = smoothing * self._previous_rate + (1 - smoothing) * target_rate
-
-        upper = self._taylor.upper_bound if self._taylor else 0.15
-        self.policy_rate = max(min(smoothed, upper), lower)
-        self._previous_rate = self.policy_rate
+        smoothing = rule.interest_rate_smoothing
+        smoothed = smoothing * self.policy_rate + (1 - smoothing) * target_rate
+        self.policy_rate = max(min(smoothed, rule.upper_bound), rule.lower_bound)
 
     # ------------------------------------------------------------------
     # Reserve operations

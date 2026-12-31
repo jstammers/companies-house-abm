@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from companies_house_abm.abm.config import ModelConfig
 from companies_house_abm.abm.markets.base import BaseMarket
 
 if TYPE_CHECKING:
@@ -19,10 +20,10 @@ if TYPE_CHECKING:
 
     from companies_house_abm.abm.agents.bank import Bank
     from companies_house_abm.abm.agents.firm import Firm
-    from companies_house_abm.abm.config import CreditMarketConfig
+    from companies_house_abm.abm.base import ConfiguredModel
 
 
-class CreditMarket(BaseMarket):
+class CreditMarket(BaseMarket[ModelConfig]):
     """The credit market.
 
     Attributes:
@@ -34,8 +35,8 @@ class CreditMarket(BaseMarket):
         total_defaults: Loan defaults this period.
     """
 
-    def __init__(self, config: CreditMarketConfig | None = None) -> None:
-        self._config = config
+    def __init__(self, model: ConfiguredModel[ModelConfig]) -> None:
+        super().__init__(model)
         self.total_lending: float = 0.0
         self.total_applications: int = 0
         self.total_approvals: int = 0
@@ -93,7 +94,7 @@ class CreditMarket(BaseMarket):
 
     def _process_defaults(self) -> None:
         """Identify bankrupt firms and record defaults with their banks."""
-        default_base = self._config.default_rate_base if self._config else 0.01
+        default_base = self.config.credit_market.default_rate_base
         for firm in self._firms:
             if firm.bankrupt and firm.debt > 0:
                 # Distribute default across banks proportionally
@@ -133,7 +134,7 @@ class CreditMarket(BaseMarket):
                 rng=self._rng,
             )
 
-            rationing = self._config.rationing if self._config else True
+            rationing = self.config.credit_market.rationing
 
             if approved or not rationing:
                 rate = bank.extend_loan(amount)

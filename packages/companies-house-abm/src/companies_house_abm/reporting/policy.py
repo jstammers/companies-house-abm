@@ -14,10 +14,12 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from companies_house_abm.abm.uk_economy import Policy, UKEconomyConfig, simulate
+from companies_house_abm.abm.uk_economy import UKEconomyConfig, simulate
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+
+    from companies_house_abm.abm.policy import Policy
 
 #: Reported as a percentage of the run without the policy; the rest are
 #: differences, in percentage points.
@@ -40,7 +42,7 @@ _DIFFERENCE = (
 
 @dataclass(frozen=True)
 class PolicyEffect:
-    """Average effect per quarter after the policy starts, and its standard error."""
+    """Average effect per quarter of the run, and its standard error."""
 
     effect: dict[str, np.ndarray]
     error: dict[str, np.ndarray]
@@ -55,10 +57,10 @@ class PolicyEffect:
 
 
 def _difference(
-    seed: int, config: UKEconomyConfig, policy: Policy, quarters: int
+    seed: int, config: UKEconomyConfig, policies: Sequence[Policy], quarters: int
 ) -> dict[str, np.ndarray]:
     without = simulate(config, quarters, seed=seed)
-    treated = simulate(config, quarters, policy, seed=seed)
+    treated = simulate(config, quarters, policies, seed=seed)
     result = {key: 100 * (treated[key] / without[key] - 1) for key in _PROPORTIONAL}
     result |= {key: 100 * (treated[key] - without[key]) for key in _DIFFERENCE}
     return result
@@ -66,14 +68,14 @@ def _difference(
 
 def policy_effect(
     config: UKEconomyConfig,
-    policy: Policy,
+    policies: Sequence[Policy],
     *,
     seeds: Sequence[int] = range(100),
     quarters: int = 24,
     workers: int = 1,
 ) -> PolicyEffect:
-    """Estimate the effect of *policy* by running every seed with and without it."""
-    run = partial(_difference, config=config, policy=policy, quarters=quarters)
+    """Estimate the effect of *policies* from runs of every seed with and without."""
+    run = partial(_difference, config=config, policies=policies, quarters=quarters)
     if workers > 1:
         with ProcessPoolExecutor(workers) as pool:
             runs = list(pool.map(run, seeds, chunksize=8))

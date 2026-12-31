@@ -9,18 +9,21 @@ Covers:
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 import pytest
-from mesa import Model
 
 from companies_house_abm.abm.agents.bank import Bank
 from companies_house_abm.abm.agents.firm import Firm
 from companies_house_abm.abm.agents.household import Household
+from companies_house_abm.abm.base import ConfiguredModel
 from companies_house_abm.abm.config import (
     BankBehaviorConfig,
     BankConfig,
     FirmBehaviorConfig,
     HouseholdBehaviorConfig,
+    ModelConfig,
 )
 from companies_house_abm.abm.markets.credit import CreditMarket
 
@@ -29,8 +32,9 @@ from companies_house_abm.abm.markets.credit import CreditMarket
 # ---------------------------------------------------------------------------
 
 
-def _model() -> Model:
-    return Model()
+def _model(**settings: Any) -> ConfiguredModel[ModelConfig]:
+    """A model without agents, to give the settings."""
+    return ConfiguredModel(ModelConfig(**settings))
 
 
 def _rng(seed: int = 0) -> np.random.Generator:
@@ -46,11 +50,10 @@ def _firm(markup: float = 0.15, aspiration: float = 0.5) -> Firm:
         markup_noise_std=0.0,
     )
     return Firm(
-        _model(),
+        _model(firm_behavior=cfg),
         turnover=1000.0,
         wage_bill=400.0,
         employees=10,
-        behavior=cfg,
     )
 
 
@@ -60,7 +63,7 @@ def _household(
     mpc: float = 0.8,
 ) -> Household:
     cfg = HouseholdBehaviorConfig(expectation_adaptation_speed=alpha)
-    return Household(_model(), income=income, mpc=mpc, behavior=cfg)
+    return Household(_model(household_behavior=cfg), income=income, mpc=mpc)
 
 
 def _bank(noise_std: float = 0.0, capital: float = 1e6) -> Bank:
@@ -70,7 +73,7 @@ def _bank(noise_std: float = 0.0, capital: float = 1e6) -> Bank:
         capital_buffer=0.0,
         credit_score_noise_std=noise_std,
     )
-    b = Bank(_model(), capital=capital, loans=0.0, behavior=beh, config=cfg)
+    b = Bank(_model(banks=cfg, bank_behavior=beh), capital=capital, loans=0.0)
     b.interest_rate = 0.05
     return b
 
@@ -172,7 +175,9 @@ class TestSatisficingMarkup:
             satisficing_window=4,
             markup_noise_std=0.05,  # noise enabled
         )
-        f = Firm(_model(), turnover=1000.0, wage_bill=400.0, employees=10, behavior=cfg)
+        f = Firm(
+            _model(firm_behavior=cfg), turnover=1000.0, wage_bill=400.0, employees=10
+        )
         f.profit = 50.0
         f.turnover = 1000.0
 
@@ -180,7 +185,10 @@ class TestSatisficingMarkup:
         markups = set()
         for _ in range(20):
             f2 = Firm(
-                _model(), turnover=1000.0, wage_bill=400.0, employees=10, behavior=cfg
+                _model(firm_behavior=cfg),
+                turnover=1000.0,
+                wage_bill=400.0,
+                employees=10,
             )
             f2.profit = 50.0
             f2.adapt_markup(0.0, rng=rng)
@@ -198,7 +206,10 @@ class TestSatisficingMarkup:
         markups = []
         for _ in range(5):
             f = Firm(
-                _model(), turnover=1000.0, wage_bill=400.0, employees=10, behavior=cfg
+                _model(firm_behavior=cfg),
+                turnover=1000.0,
+                wage_bill=400.0,
+                employees=10,
             )
             f.profit = 50.0
             f.adapt_markup(0.0)  # no rng
@@ -251,7 +262,7 @@ class TestAdaptiveExpectations:
         h._receive_income()  # realized = 0; expected ≈ 0.1*0 + 0.9*1000 = 900
 
         h._consume()
-        cfg = h._behavior
+        cfg = h.config.household_behavior
         smoothing = cfg.consumption_smoothing if cfg else 0.7
         expected_c = h.mpc * h.expected_income + (1 - smoothing) * 0.04 * h.wealth
         assert h.consumption == pytest.approx(expected_c, rel=0.01)
@@ -378,7 +389,7 @@ class TestNoisyCreditScoring:
         """evaluate_loan returns False immediately if capital requirement unmet."""
         cfg = BankConfig(capital_requirement=0.80)
         beh = BankBehaviorConfig(capital_buffer=0.0, credit_score_noise_std=0.5)
-        b = Bank(_model(), capital=10.0, loans=1000.0, config=cfg, behavior=beh)
+        b = Bank(_model(banks=cfg, bank_behavior=beh), capital=10.0, loans=1000.0)
         b.interest_rate = 0.05
         # capital_ratio = 10/1000 = 1% << 80%
         assert not b.evaluate_loan(
@@ -393,12 +404,12 @@ class TestNoisyCreditScoring:
 
 class TestCreditMarketRngForwarding:
     def test_set_agents_accepts_rng(self) -> None:
-        market = CreditMarket()
+        market = CreditMarket(_model())
         market.set_agents([], [], rng=_rng())
         assert market._rng is not None
 
     def test_set_agents_rng_defaults_none(self) -> None:
-        market = CreditMarket()
+        market = CreditMarket(_model())
         market.set_agents([], [])
         assert market._rng is None
 
@@ -415,7 +426,7 @@ class TestCreditMarketRngForwarding:
             wage_bill=0.0,
         )
 
-        market = CreditMarket()
+        market = CreditMarket(_model())
         rng = _rng(99)
         market.set_agents([f], [b], rng=rng)
 

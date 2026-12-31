@@ -8,18 +8,16 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from mesa import Agent, Model
+from companies_house_abm.abm.base import EconomyAgent
 
 if TYPE_CHECKING:
     from typing import Any
 
-    from companies_house_abm.abm.config import (
-        FiscalRuleConfig,
-        TransfersConfig,
-    )
+    from companies_house_abm.abm.base import ConfiguredModel
+    from companies_house_abm.abm.config import ModelConfig
 
 
-class Government(Agent):
+class Government(EconomyAgent):
     """The government agent.
 
     Attributes:
@@ -31,26 +29,16 @@ class Government(Agent):
         spending_ratio: Planned spending as a fraction of GDP.
     """
 
-    def __init__(
-        self,
-        model: Model,
-        *,
-        fiscal_rule: FiscalRuleConfig | None = None,
-        transfers: TransfersConfig | None = None,
-    ) -> None:
+    def __init__(self, model: ConfiguredModel[ModelConfig]) -> None:
         super().__init__(model)
-        self._fiscal = fiscal_rule
-        self._transfers = transfers
-
         self.tax_revenue: float = 0.0
         self.expenditure: float = 0.0
         self.deficit: float = 0.0
         self.debt: float = 0.0
         self.gdp_estimate: float = 0.0
         self.transfer_spending: float = 0.0
-        self.spending_ratio: float = (
-            fiscal_rule.spending_gdp_ratio if fiscal_rule else 0.40
-        )
+        self._spending_setting = self.config.fiscal_rule.spending_gdp_ratio
+        self.spending_ratio: float = self._spending_setting
 
     # ------------------------------------------------------------------
     # Tax collection
@@ -65,7 +53,7 @@ class Government(Agent):
         Returns:
             Tax amount collected.
         """
-        rate = self._fiscal.tax_rate_corporate if self._fiscal else 0.19
+        rate = self.config.fiscal_rule.tax_rate_corporate
         tax = max(profits * rate, 0.0)
         self.tax_revenue += tax
         return tax
@@ -73,7 +61,7 @@ class Government(Agent):
     @property
     def income_tax_rate(self) -> float:
         """Share of income that households pay in tax."""
-        return self._fiscal.tax_rate_income_base if self._fiscal else 0.20
+        return self.config.fiscal_rule.tax_rate_income_base
 
     def collect_income_tax(self, income: float) -> float:
         """Calculate and return income tax due.
@@ -117,9 +105,7 @@ class Government(Agent):
         Returns:
             Total transfer amount.
         """
-        replacement = (
-            self._transfers.unemployment_benefit_ratio if self._transfers else 0.4
-        )
+        replacement = self.config.transfers.unemployment_benefit_ratio
         total = replacement * average_wage * unemployed_count
         self.transfer_spending += total
         return total
@@ -137,7 +123,11 @@ class Government(Agent):
         self._apply_fiscal_rule()
 
     def begin_period(self) -> None:
-        """Reset per-period flow variables."""
+        """Reset per-period flow variables, and follow changes to planned spending."""
+        setting = self.config.fiscal_rule.spending_gdp_ratio
+        if setting != self._spending_setting:
+            self.spending_ratio += setting - self._spending_setting
+            self._spending_setting = setting
         self.tax_revenue = 0.0
         self.expenditure = 0.0
         self.transfer_spending = 0.0
@@ -153,14 +143,14 @@ class Government(Agent):
         Spending falls when the deficit is above its target, and rises when the
         deficit is below it or there is a surplus.
         """
-        if self._fiscal and not self._fiscal.active:
+        if not self.config.fiscal_rule.active:
             return
 
         if self.gdp_estimate <= 0:
             return
 
-        target = self._fiscal.deficit_target if self._fiscal else 0.03
-        speed = self._fiscal.deficit_adjustment_speed if self._fiscal else 0.1
+        target = self.config.fiscal_rule.deficit_target
+        speed = self.config.fiscal_rule.deficit_adjustment_speed
 
         deficit_ratio = -self.deficit / self.gdp_estimate  # deficit is negative
         self.spending_ratio += speed * (target - deficit_ratio)

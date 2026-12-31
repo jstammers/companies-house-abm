@@ -2,23 +2,26 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 import pytest
-from mesa import Model
 
 from companies_house_abm.abm.agents.bank import Bank
 from companies_house_abm.abm.agents.household import Household
 from companies_house_abm.abm.assets.property import Property
+from companies_house_abm.abm.base import ConfiguredModel
 from companies_house_abm.abm.config import (
-    BankConfig,
     HousingMarketConfig,
+    ModelConfig,
     MortgageConfig,
 )
 from companies_house_abm.abm.markets.housing import HousingMarket
 
 
-def _model() -> Model:
-    return Model()
+def _model(**settings: Any) -> ConfiguredModel[ModelConfig]:
+    """A model without agents, to give the settings."""
+    return ConfiguredModel(ModelConfig(**settings))
 
 
 def _make_bank(
@@ -26,19 +29,14 @@ def _make_bank(
     reserves: float = 1_000_000.0,
     loans: float = 50_000_000.0,
     deposits: float = 60_000_000.0,
-    config: BankConfig | None = None,
-    mortgage_config: MortgageConfig | None = None,
+    mortgage: MortgageConfig | None = None,
 ) -> Bank:
     bank = Bank(
-        _model(),
+        _model(mortgage=mortgage or MortgageConfig()),
         capital=capital,
         reserves=reserves,
         loans=loans,
         deposits=deposits,
-        config=config if config is not None else BankConfig(),
-        mortgage_config=(
-            mortgage_config if mortgage_config is not None else MortgageConfig()
-        ),
     )
     bank.mortgage_rate = 0.04
     return bank
@@ -76,25 +74,25 @@ def _make_listed_property(
 
 class TestHousingMarketBasics:
     def test_default_state(self):
-        hm = HousingMarket()
+        hm = HousingMarket(_model())
         state = hm.get_state()
         assert "average_price" in state
         assert "transactions" in state
         assert "homeownership_rate" in state
 
     def test_set_agents(self):
-        hm = HousingMarket()
+        hm = HousingMarket(_model())
         hm.set_agents([], [], [], [])
         assert hm._properties == []
 
     def test_clear_empty_market(self):
-        hm = HousingMarket()
+        hm = HousingMarket(_model())
         hm.set_agents([], [], [], [])
         result = hm.clear()
         assert result["transactions"] == 0
 
     def test_clear_no_buyers(self):
-        hm = HousingMarket()
+        hm = HousingMarket(_model())
         props = [_make_listed_property()]
         hh = Household(_model())  # renter but doesn't want to buy
         hm.set_agents(props, [hh], [_make_bank()], [])
@@ -104,7 +102,9 @@ class TestHousingMarketBasics:
 
 class TestAspirationLevelPricing:
     def test_price_reduces_each_period(self):
-        hm = HousingMarket(config=HousingMarketConfig(price_reduction_rate=0.10))
+        hm = HousingMarket(
+            _model(housing_market=HousingMarketConfig(price_reduction_rate=0.10))
+        )
         prop = _make_listed_property(price=200_000.0)
         prop.months_listed = 3  # already been listed for a quarter
         hm.set_agents([prop], [], [], [])
@@ -113,7 +113,9 @@ class TestAspirationLevelPricing:
         assert prop.asking_price < 200_000.0 * 1.05
 
     def test_delist_after_max_months(self):
-        hm = HousingMarket(config=HousingMarketConfig(max_months_listed=3))
+        hm = HousingMarket(
+            _model(housing_market=HousingMarketConfig(max_months_listed=3))
+        )
         prop = _make_listed_property()
         prop.months_listed = 3  # at the threshold
         owner = _make_owner(property_id=prop.property_id)
@@ -127,7 +129,7 @@ class TestAspirationLevelPricing:
         prop = _make_listed_property()
         owner = _make_owner(property_id=prop.property_id)
         prop.owner_id = str(owner.unique_id)
-        hm = HousingMarket()
+        hm = HousingMarket(_model())
         hm.set_agents([prop], [owner], [], [])
         asked = []
         while prop.on_market:
@@ -137,7 +139,7 @@ class TestAspirationLevelPricing:
 
     def test_empty_home_stays_on_the_market(self):
         prop = _make_listed_property()
-        hm = HousingMarket()
+        hm = HousingMarket(_model())
         hm.set_agents([prop], [], [], [])
         for _ in range(5):
             hm.clear()
@@ -149,9 +151,9 @@ def _clear(buyer, homes, *others, config=None, **settings):
     settings = {"search_share": 1.0, "transaction_cost": 0.0, **settings}
     # Unless a test is about it, buyers will pay all that they can
     settings = {"desired_price_to_income": 1e6, **settings}
-    market = HousingMarket(HousingMarketConfig(**settings))
+    market = HousingMarket(_model(housing_market=HousingMarketConfig(**settings)))
     mortgages = [h.mortgage for h in others if h.mortgage]
-    bank = _make_bank(mortgage_config=config)
+    bank = _make_bank(mortgage=config)
     rng = np.random.default_rng(42)
     market.set_agents(homes, [buyer, *others], [bank], mortgages, rng=rng)
     market.set_period(1)
@@ -178,7 +180,9 @@ class TestPrices:
         assert market.average_price == pytest.approx(200_000.0)
 
     def test_expected_growth_follows_the_trend(self):
-        market = HousingMarket(HousingMarketConfig(expectation_lookback=4))
+        market = HousingMarket(
+            _model(housing_market=HousingMarketConfig(expectation_lookback=4))
+        )
         market._price_history = [100.0] * 5
         steady = market.expected_growth
         market._price_history = [100.0, 102.0, 105.0, 107.0, 110.0]  # 10% in a year
@@ -249,7 +253,7 @@ class TestBilateralMatching:
         assert (buyer.rent, seller.rent) == (0.0, 700.0)
 
     def test_buyer_cannot_afford(self):
-        hm = HousingMarket(config=HousingMarketConfig())
+        hm = HousingMarket(_model(housing_market=HousingMarketConfig()))
         rng = np.random.default_rng(42)
 
         bank = _make_bank()
@@ -265,11 +269,11 @@ class TestBilateralMatching:
 
     def test_mortgage_denied(self):
         """Bank rejects mortgage when LTV too high."""
-        hm = HousingMarket(config=HousingMarketConfig())
+        hm = HousingMarket(_model(housing_market=HousingMarketConfig()))
         rng = np.random.default_rng(42)
 
         # Very strict bank
-        bank = _make_bank(mortgage_config=MortgageConfig(max_ltv=0.50))
+        bank = _make_bank(mortgage=MortgageConfig(max_ltv=0.50))
         # Buyer with small deposit relative to price
         buyer = _make_buyer(wealth=10_000.0, wage=4_000.0)
         prop = _make_listed_property(price=200_000.0)
@@ -283,7 +287,7 @@ class TestBilateralMatching:
 
 class TestStatistics:
     def test_homeownership_rate(self):
-        hm = HousingMarket()
+        hm = HousingMarket(_model())
         owner = _make_owner()
         renter = Household(_model())
         renter.tenure = "renter"
@@ -292,7 +296,7 @@ class TestStatistics:
         assert hm.homeownership_rate == 0.5
 
     def test_price_history_grows(self):
-        hm = HousingMarket()
+        hm = HousingMarket(_model())
         hm.set_agents([], [], [], [])
         # price_history is pre-seeded with expectation_lookback entries so
         # that the backward-trend expectation has a stable baseline from period 1.
@@ -302,7 +306,7 @@ class TestStatistics:
         assert len(hm.price_history) == initial_len + 2
 
     def test_get_state_keys(self):
-        hm = HousingMarket()
+        hm = HousingMarket(_model())
         state = hm.get_state()
         expected = {
             "average_price",

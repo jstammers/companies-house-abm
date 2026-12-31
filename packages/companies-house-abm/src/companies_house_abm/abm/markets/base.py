@@ -10,13 +10,24 @@ if TYPE_CHECKING:
 
     from numpy.random import Generator
 
+    from companies_house_abm.abm.base import ConfiguredModel
 
-class BaseMarket(ABC):
+
+class BaseMarket[C](ABC):
     """Abstract base class for all markets.
 
     Markets match buyers and sellers, determine prices and quantities,
-    and update agent states accordingly.
+    and update agent states accordingly.  Like agents, they read their settings
+    from the model.
     """
+
+    def __init__(self, model: ConfiguredModel[C]) -> None:
+        self.model = model
+
+    @property
+    def config(self) -> C:
+        """The settings in force."""
+        return self.model.config
 
     @abstractmethod
     def clear(self, rng: Generator | None = None) -> dict[str, Any]:

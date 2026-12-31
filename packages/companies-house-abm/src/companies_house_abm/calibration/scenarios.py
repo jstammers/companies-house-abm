@@ -11,7 +11,7 @@ Usage::
 
     scenario = build_uk_2013_2024()
     # scenario.bank_rate_path[0]  -> 0.005 (0.50% in 2013Q1)
-    # scenario.regulatory_events  -> [RegulatoryEvent(...), ...]
+    # scenario.policies           -> [Policy(...), ...]
 """
 
 from __future__ import annotations
@@ -19,7 +19,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from companies_house_abm.abm.scenarios import HistoricalScenario, RegulatoryEvent
+from companies_house_abm.abm.policy import Policy
+from companies_house_abm.abm.scenarios import HistoricalScenario
 from uk_data.adapters.historical_quarterly import fetch_history
 
 logger = logging.getLogger(__name__)
@@ -60,8 +61,8 @@ def _compute_growth_rates(levels: list[float]) -> list[float]:
 def build_uk_2013_2024() -> HistoricalScenario:
     """Build the UK 2013Q1-2024Q4 historical scenario.
 
-    Fetches (or uses fallback) time-series data and constructs the
-    regulatory event timeline covering major UK housing policy changes.
+    Fetches (or uses fallback) time-series data and lists the major changes in UK
+    housing policy.
 
     Returns:
         A fully populated :class:`HistoricalScenario`.
@@ -93,99 +94,59 @@ def build_uk_2013_2024() -> HistoricalScenario:
     income_growth_path = _compute_growth_rates(values["earnings_index"])
     actual_transactions = [int(v) for v in values["transactions"]]
 
-    # ---------------------------------------------------------------
-    # Regulatory event timeline
-    # ---------------------------------------------------------------
-    # Period indices are relative to 2013Q1 (period 0).
-
-    regulatory_events = [
-        # 2013Q2 (period 1): Help to Buy equity loan launches
-        # Modelled as a slight easing of effective deposit requirement
-        # by reducing the maximum deposit fraction constraint.
-        RegulatoryEvent(
-            period=1,
-            quarter="2013Q2",
-            description="Help to Buy equity loan launched (April 2013)",
-            mortgage_overrides={"max_ltv": 0.95},
+    # The rules and taxes of the time. Starts count quarters from 2013Q1.
+    policies = [
+        # Modelled as a smaller deposit
+        Policy(
+            "Help to Buy equity loan launched (April 2013)",
+            start=1,
+            set={"mortgage.max_ltv": 0.95},
         ),
-        # 2014Q2 (period 5): Mortgage Market Review (MMR) comes into force
-        # FPC formalises the 15% flow cap on >4.5x DTI mortgages
-        # and mandates the affordability stress test at +3%.
-        RegulatoryEvent(
-            period=5,
-            quarter="2014Q2",
-            description=("MMR: FPC formalises DTI cap and affordability stress test"),
-            mortgage_overrides={
-                "max_dti": 4.5,
-                "stress_test_buffer": 0.03,
-            },
+        # The FPC limits loans above 4.5 times income, and asks lenders to check that
+        # borrowers could pay a rate 3 points higher
+        Policy(
+            "MMR: FPC formalises DTI cap and affordability stress test",
+            start=5,
+            set={"mortgage.max_dti": 4.5, "mortgage.stress_test_buffer": 0.03},
         ),
-        # 2016Q1 (period 12): Stamp duty surcharge (+3%) on additional
-        # properties.  Modelled as increased transaction cost for the
-        # market overall (blended effect).
-        RegulatoryEvent(
-            period=12,
-            quarter="2016Q1",
-            description="3% stamp duty surcharge on additional properties",
-            housing_overrides={"transaction_cost": 0.06},
+        # Spread over all buyers, as the model does not tell second homes apart
+        Policy(
+            "3% stamp duty surcharge on additional properties",
+            start=12,
+            set={"housing_market.transaction_cost": 0.06},
         ),
-        # 2016Q2 (period 13): Brexit referendum uncertainty shock.
-        # Modelled as temporarily reduced buyer search intensity
-        # (demand shock).
-        RegulatoryEvent(
-            period=13,
-            quarter="2016Q2",
-            description="Brexit vote: demand uncertainty shock",
-            housing_overrides={"search_share": 0.038},
+        # Fewer people look for a home
+        Policy(
+            "Brexit vote: demand uncertainty shock",
+            start=13,
+            periods=2,
+            set={"housing_market.search_share": 0.038},
         ),
-        # 2016Q4 (period 15): Demand normalises after initial shock.
-        RegulatoryEvent(
-            period=15,
-            quarter="2016Q4",
-            description="Post-Brexit demand normalisation",
-            housing_overrides={"search_share": 0.05},
+        # Most sales are below the new threshold of GBP 500,000
+        Policy(
+            "COVID stamp duty holiday (July 2020)",
+            start=30,
+            periods=5,
+            set={"housing_market.transaction_cost": 0.02},
         ),
-        # 2020Q3 (period 30): Stamp duty holiday — threshold raised to
-        # £500k, effective zero SDLT on most transactions.
-        RegulatoryEvent(
-            period=30,
-            quarter="2020Q3",
-            description="COVID stamp duty holiday (July 2020)",
-            housing_overrides={"transaction_cost": 0.02},
+        Policy(
+            "Stamp duty holiday ends, normal rates resume",
+            start=35,
+            set={"housing_market.transaction_cost": 0.05},
         ),
-        # 2021Q4 (period 35): Stamp duty holiday fully ends (tapered
-        # from June 2021, fully removed September 2021).
-        RegulatoryEvent(
-            period=35,
-            quarter="2021Q4",
-            description="Stamp duty holiday ends, normal rates resume",
-            housing_overrides={"transaction_cost": 0.05},
-        ),
-        # 2022Q4 (period 39): Mini-budget crisis (September 2022).
-        # Mortgage rates spike as lenders withdraw products.
-        # Modelled as a temporary increase in mortgage spread.
-        RegulatoryEvent(
-            period=39,
-            quarter="2022Q4",
-            description="Mini-budget crisis: mortgage spread spike",
-            mortgage_overrides={"mortgage_spread": 0.030},
-        ),
-        # 2023Q2 (period 41): Mortgage spread normalises as gilt yields
-        # stabilise, though overall rates remain high.
-        RegulatoryEvent(
-            period=41,
-            quarter="2023Q2",
-            description="Mortgage spread normalisation post mini-budget",
-            mortgage_overrides={"mortgage_spread": 0.015},
+        # Only matters in runs without the mortgage rates of the time, which include it
+        Policy(
+            "Mini-budget crisis: mortgage spread spike",
+            start=39,
+            periods=2,
+            set={"mortgage.mortgage_spread": 0.030},
         ),
     ]
 
-    regulatory_events.sort(key=lambda e: e.period)
-
     logger.info(
-        "Built UK 2013-2024 scenario: %d periods, %d regulatory events",
+        "Built UK 2013-2024 scenario: %d periods, %d policies",
         n_periods,
-        len(regulatory_events),
+        len(policies),
     )
 
     return HistoricalScenario(
@@ -196,7 +157,7 @@ def build_uk_2013_2024() -> HistoricalScenario:
         bank_rate_path=bank_rate_path,
         mortgage_rate_path=mortgage_rate_path,
         income_growth_path=income_growth_path,
-        regulatory_events=regulatory_events,
+        policies=policies,
         actual_hpi=hpi_values,
         actual_transactions=actual_transactions,
         # The model's settings describe pay at the end of the scenario

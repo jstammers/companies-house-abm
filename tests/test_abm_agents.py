@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 import pytest
-from mesa import Model
 
 from companies_house_abm.abm.agents.bank import Bank
 from companies_house_abm.abm.agents.central_bank import CentralBank
@@ -12,20 +13,22 @@ from companies_house_abm.abm.agents.firm import Firm
 from companies_house_abm.abm.agents.government import Government
 from companies_house_abm.abm.agents.household import Household
 from companies_house_abm.abm.assets.mortgage import Mortgage
+from companies_house_abm.abm.base import ConfiguredModel
 from companies_house_abm.abm.config import (
     BankBehaviorConfig,
     BankConfig,
     FirmBehaviorConfig,
     FiscalRuleConfig,
     HouseholdBehaviorConfig,
-    MortgageConfig,
+    ModelConfig,
     TaylorRuleConfig,
     TransfersConfig,
 )
 
 
-def _model() -> Model:
-    return Model()
+def _model(**settings: Any) -> ConfiguredModel[ModelConfig]:
+    """A model without agents, to give the settings."""
+    return ConfiguredModel(ModelConfig(**settings))
 
 
 # ---------------------------------------------------------------------------
@@ -57,7 +60,7 @@ class TestFirm:
 
     def test_init_with_behavior(self):
         behavior = FirmBehaviorConfig(price_markup=0.20)
-        firm = Firm(_model(), behavior=behavior)
+        firm = Firm(_model(firm_behavior=behavior))
         assert firm.markup == 0.20
 
     def test_step_does_not_crash(self):
@@ -253,9 +256,10 @@ class TestHousehold:
 
     def test_is_searching_with_rng(self):
         hh = Household(
-            _model(),
+            _model(
+                household_behavior=HouseholdBehaviorConfig(job_search_intensity=1.0)
+            ),
             employed=False,
-            behavior=HouseholdBehaviorConfig(job_search_intensity=1.0),
         )
         rng = np.random.default_rng(42)
         # With intensity=1.0, random() < 1.0 is always true
@@ -352,14 +356,14 @@ class TestHouseholdHousing:
 
 class TestMortgageLending:
     def test_loan_is_limited_by_income_and_by_the_stress_test(self):
-        bank = Bank(_model(), capital=1e9, mortgage_config=MortgageConfig())
+        bank = Bank(_model(), capital=1e9)
         bank.mortgage_rate = 0.02
         assert bank.max_loan(40_000.0) == pytest.approx(180_000.0)
         bank.mortgage_rate = 0.06  # tested at 9%
         assert bank.max_loan(40_000.0) == pytest.approx(158_882, rel=1e-3)
 
     def test_rate_changes_when_the_fixed_period_ends(self):
-        bank = Bank(_model(), capital=1e9, mortgage_config=MortgageConfig())
+        bank = Bank(_model(), capital=1e9)
         bank.mortgage_rate = 0.06
         loan = {"principal": 1e5, "outstanding": 1e5, "interest_rate": 0.02}
         fixed, variable = Mortgage(**loan), Mortgage(**loan, rate_type="variable")
@@ -386,13 +390,14 @@ class TestBank:
         behavior: BankBehaviorConfig | None = None,
     ) -> Bank:
         return Bank(
-            _model(),
+            _model(
+                banks=config or BankConfig(),
+                bank_behavior=behavior or BankBehaviorConfig(),
+            ),
             capital=capital,
             reserves=reserves,
             loans=loans,
             deposits=deposits,
-            config=config if config is not None else BankConfig(),
-            behavior=behavior if behavior is not None else BankBehaviorConfig(),
         )
 
     def test_init_defaults(self):
@@ -519,7 +524,7 @@ class TestCentralBank:
 
     def test_init_with_config(self):
         cfg = TaylorRuleConfig(inflation_target=0.03)
-        cb = CentralBank(_model(), taylor_rule=cfg)
+        cb = CentralBank(_model(taylor_rule=cfg))
         assert cb.inflation_target == 0.03
         assert cb.policy_rate == 0.03
 
@@ -545,7 +550,7 @@ class TestCentralBank:
 
     def test_lower_bound(self):
         cfg = TaylorRuleConfig(lower_bound=0.005)
-        cb = CentralBank(_model(), taylor_rule=cfg)
+        cb = CentralBank(_model(taylor_rule=cfg))
         cb.update_observations(inflation=-0.05, output_gap=-0.10)
         cb.step()
         assert cb.policy_rate >= 0.005
@@ -584,7 +589,7 @@ class TestGovernment:
 
     def test_collect_corporate_tax(self):
         cfg = FiscalRuleConfig(tax_rate_corporate=0.25)
-        gov = Government(_model(), fiscal_rule=cfg)
+        gov = Government(_model(fiscal_rule=cfg))
         tax = gov.collect_corporate_tax(100_000.0)
         assert tax == 25_000.0
         assert gov.tax_revenue == 25_000.0
@@ -596,13 +601,13 @@ class TestGovernment:
 
     def test_collect_income_tax(self):
         cfg = FiscalRuleConfig(tax_rate_income_base=0.20)
-        gov = Government(_model(), fiscal_rule=cfg)
+        gov = Government(_model(fiscal_rule=cfg))
         tax = gov.collect_income_tax(50_000.0)
         assert tax == 10_000.0
 
     def test_calculate_spending(self):
         cfg = FiscalRuleConfig(spending_gdp_ratio=0.40)
-        gov = Government(_model(), fiscal_rule=cfg)
+        gov = Government(_model(fiscal_rule=cfg))
         gov.gdp_estimate = 1_000_000.0
         spending = gov.calculate_spending()
         assert spending == 400_000.0
@@ -612,7 +617,7 @@ class TestGovernment:
             spending_gdp_ratio=0.40, deficit_target=0.03, deficit_adjustment_speed=0.1
         )
         for deficit, expected in ((-130.0, 0.39), (-30.0, 0.40), (70.0, 0.41)):
-            gov = Government(_model(), fiscal_rule=cfg)
+            gov = Government(_model(fiscal_rule=cfg))
             gov.gdp_estimate = 1000.0
             gov.deficit = deficit  # negative when spending is above revenue
             gov.step()
@@ -620,7 +625,7 @@ class TestGovernment:
 
     def test_pay_unemployment_benefit(self):
         transfers = TransfersConfig(unemployment_benefit_ratio=0.5)
-        gov = Government(_model(), transfers=transfers)
+        gov = Government(_model(transfers=transfers))
         benefit = gov.pay_unemployment_benefit(
             average_wage=30_000.0, unemployed_count=100
         )

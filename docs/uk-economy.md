@@ -173,18 +173,34 @@ interest rates on output is about right, but on inflation it is too weak.
 
 ## Why not the earlier model?
 
-`abm/model.py` gives unrealistic results for structural reasons that calibration
-cannot fix:
+`abm/model.py`, which `run-simulation`, the web app and the housing market use, no longer
+collapses, but **do not use it for policy questions**. Average of 20 runs of 80 quarters:
 
-- **Output can only fall.** A firm's productivity is worked out from its last
-  output, so output never rises. It rose in 0 of 14,503 firm-quarters.
-- **Money is not conserved.** Workers of failed firms keep their wages. By quarter
-  80 households received £8.8m while firms paid £2.6m.
-- **GDP is measured as gross sales** before the goods market clears, not as value
-  added.
-- **Interest rates cannot work.** The inflation shown to the central bank is cut off
-  at ±2%, the output gap is always zero, and rates do not affect firms' costs.
+| After 80 quarters | Before the fixes | Now |
+|---|---:|---:|
+| Goods sold, compared with what firms could make at the start | 10% | 93% |
+| Wages paid by firms that had failed | 90% | 0% |
+| Public debt, compared with yearly GDP | −1,243% | 59% |
+| UK targets met, of 7 | 1.1 | 4.2 |
 
-It met one or two of its seven targets. It now starts from [firms measured from company
-accounts](firm-data-analysis.md#firms-in-the-simulation), which leaves these faults as
-they were.
+It used to fail because buyers who found a firm sold out did not try another, output could
+never rise, money disappeared when it changed hands, and public spending fell after a
+surplus.
+
+It still cannot answer policy questions:
+
+- **Output does not respond to policy.** Buyers want to spend about 20% more than there is
+  to buy, so firms sell everything they make. Cutting public spending by a quarter, raising
+  income tax to 30%, or moving interest rates between 0.1% and 10% changes output by less
+  than 0.1%.
+- **Nothing grows.** Workers never become more productive and firms do not invest. The
+  target for GDP growth is met through rising prices alone.
+- **Pay does not follow prices.** Prices rise through firms' profit margins, so the share
+  of wages in GDP falls throughout, from 87% to 53%.
+- **It has no business cycle.** GDP growth varies a third as much as it should.
+- **Many settings do nothing,** including `entry_rate`, `investment_sensitivity`,
+  `wage_adjustment_speed` and `phillips_curve_slope`.
+
+The version with one firm per sector (`run-sector-model`) still collapses. Its firms are as
+large as whole UK industries, but they sell to only 10,000 households. The optional Rust
+version has none of these fixes.

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 from mesa import Model
 
 from companies_house_abm.abm.agents.bank import Bank
@@ -151,6 +152,39 @@ class TestGoodsMarket:
         # Bankrupt firm's inventory should be unchanged
         assert firms[0].inventory == 1000.0
 
+    def test_buyers_move_on_from_a_sold_out_firm(self):
+        small, large = _make_firms(2)
+        small.inventory, large.inventory = 1.0, 99.0
+        small.price = 9.0  # cheaper, so buyers try it first
+        (buyer,) = _make_households(1)
+        buyer.consumption = 900.0
+
+        market = GoodsMarket()
+        market.set_agents([small, large], [buyer])
+        market.clear()
+        assert small.turnover == pytest.approx(9.0)
+        assert market.total_sales == pytest.approx(900.0)
+
+    def test_nobody_pays_for_goods_that_were_not_there(self):
+        firms = _make_firms(1)  # has goods worth 1,000
+        (buyer,) = _make_households(1)
+        buyer.consumption = 1500.0
+        gov = Government(_model())
+        gov.expenditure = 500.0
+
+        market = GoodsMarket()
+        market.set_agents(firms, [buyer], gov)
+        market.clear()
+        assert firms[0].turnover == pytest.approx(1000.0)
+        assert buyer.consumption == pytest.approx(750.0)
+        assert buyer.wealth == pytest.approx(5000.0 + 750.0)
+        assert gov.expenditure == pytest.approx(250.0)
+
+        firms[0].bankrupt = True
+        buyer.consumption, buyer.wealth = 100.0, 0.0
+        market.clear()
+        assert (buyer.consumption, buyer.wealth) == (0.0, 100.0)
+
     def test_inflation_computed(self):
         firms = _make_firms(2)
         households = _make_households(3)
@@ -241,6 +275,26 @@ class TestLaborMarket:
         market.set_agents(firms, households, rng)
         state = market.clear()
         assert state["total_matches"] > 0
+
+    def test_layoffs_and_failures_reach_the_workers(self):
+        model = _model()  # shared, so that the firms have different ids
+        shrinking, failed = (
+            Firm(model, employees=10, wage_bill=10_000.0) for _ in range(2)
+        )
+        shrinking.layoffs = 4
+        failed.bankrupt = True
+        households = _make_households(20)
+        for i, household in enumerate(households):
+            employer = shrinking if i < 10 else failed
+            household.become_employed(str(employer.unique_id), 1000.0 + i)
+
+        market = LaborMarket(LaborMarketConfig(separation_rate=0.0))
+        market.set_agents([shrinking, failed], households, np.random.default_rng(0))
+        market.clear()
+        employed = [h for h in households if h.employed]
+        assert {h.employer_id for h in employed} == {str(shrinking.unique_id)}
+        assert (shrinking.employees, failed.employees) == (6, 0)
+        assert market.total_separations == 14
 
     def test_no_vacancies_no_matches(self):
         firms = _make_firms(2)

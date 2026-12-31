@@ -1,14 +1,16 @@
 """Goods market for the ABM.
 
 Firms post prices and quantities; households and government purchase
-goods.  The market uses a simple matching procedure where buyers are
-allocated across sellers proportionally to their relative price
-competitiveness.
+goods.  Buyers are allocated across sellers by the goods they have in
+stock and their relative price competitiveness.  Buyers who find a firm
+sold out go on to the others.
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
+
+import numpy as np
 
 from companies_house_abm.abm.markets.base import BaseMarket
 
@@ -70,8 +72,11 @@ class GoodsMarket(BaseMarket):
 
         1. Compute total demand from households and government.
         2. Compute total supply from firms' inventory.
-        3. Allocate demand across firms based on price competitiveness.
-        4. Update firm turnover / inventory and household consumption.
+        3. Allocate demand across firms by stock and price competitiveness, and
+           pass on what sold-out firms could not supply until either the goods or
+           the buyers run out.
+        4. Update firm turnover / inventory.
+        5. Return the money for goods that could not be bought.
 
         Args:
             rng: Seeded numpy RNG forwarded to :meth:`~Firm.adapt_markup` for
@@ -94,28 +99,27 @@ class GoodsMarket(BaseMarket):
 
         if not active_firms:
             self.total_sales = 0.0
+            self._refund_unmet(total_demand)
             return self.get_state()
 
-        # ---- matching: allocate demand in proportion to competitiveness ----
-        max_price = max(f.price for f in active_firms)
-        weights = [max(max_price - f.price + 1e-9, 1e-9) for f in active_firms]
-        weight_sum = sum(weights)
+        # ---- matching ----
+        prices = np.array([f.price for f in active_firms])
+        stock = np.array([f.inventory for f in active_firms]) * prices
+        first_choice, sales = self._match(total_demand, prices, stock)
+        self.total_sales = float(sales.sum())
 
-        self.total_sales = 0.0
-        for firm, w in zip(active_firms, weights, strict=True):
-            share = w / weight_sum
-            demand_for_firm = total_demand * share
-            available = firm.inventory * firm.price
-            actual_sales = min(demand_for_firm, available)
-
-            quantity_sold = actual_sales / max(firm.price, 1e-9)
+        for firm, wanted, available, sold in zip(
+            active_firms, first_choice, stock, sales, strict=True
+        ):
+            quantity_sold = float(sold) / max(firm.price, 1e-9)
             firm.inventory = max(firm.inventory - quantity_sold, 0.0)
-            firm.turnover = actual_sales
-            self.total_sales += actual_sales
+            firm.turnover = float(sold)
 
             # Firms adapt markup based on their excess demand signal
-            firm_excess = (demand_for_firm - available) / max(available, 1e-9)
+            firm_excess = float((wanted - available) / max(available, 1e-9))
             firm.adapt_markup(firm_excess, rng=rng)
+
+        self._refund_unmet(total_demand)
 
         # ---- average price and inflation ----
         # Use a sales-weighted (Paasche) price index so that firms with zero
@@ -144,6 +148,49 @@ class GoodsMarket(BaseMarket):
             self.average_price = new_price
 
         return self.get_state()
+
+    def _refund_unmet(self, demand: float) -> None:
+        """Give buyers back the money for goods that were not there to buy."""
+        if demand <= 0:
+            return
+        unmet = 1.0 - self.total_sales / demand
+        for household in self._households:
+            household.refund(household.consumption * unmet)
+        if self._government:
+            self._government.expenditure *= 1.0 - unmet
+
+    @staticmethod
+    def _match(
+        demand: float, prices: np.ndarray, stock: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Share *demand* out among firms.
+
+        Args:
+            demand: Money that buyers want to spend.
+            prices: Price of each firm.
+            stock: Value of the goods that each firm has.
+
+        Returns:
+            The money that buyers first wanted to spend at each firm, and the money
+            that they spent there in the end.
+        """
+        weights = (prices.max() - prices + 1e-9) * stock
+        first_choice = np.zeros(len(stock))
+        remaining = stock.copy()
+        left = demand
+        # Every round but the last sells out at least one firm
+        for attempt in range(len(stock)):
+            total = weights.sum()
+            if left <= 1e-9 * demand or total <= 0:
+                break
+            wanted = left * weights / total
+            if attempt == 0:
+                first_choice = wanted
+            sold = np.minimum(wanted, remaining)
+            weights[wanted >= remaining] = 0.0
+            remaining -= sold
+            left -= float(sold.sum())
+        return first_choice, stock - remaining
 
     def get_state(self) -> dict[str, Any]:
         """Return goods market statistics."""

@@ -21,7 +21,9 @@ class Household(Agent):
     """A household agent.
 
     Attributes:
-        income: Current period income (wages + transfers).
+        income: Current period income (wages, transfers and payments to owners).
+        dividends: Profits and rents received since the last period.
+        rent_and_interest: Rent and mortgage interest paid this period.
         wealth: Accumulated savings / deposits.
         consumption: Spending on goods this period.
         employed: Whether the household is employed.
@@ -52,6 +54,8 @@ class Household(Agent):
         self.consumption: float = 0.0
         self.savings: float = 0.0
         self.transfer_income: float = 0.0
+        self.dividends: float = 0.0
+        self.rent_and_interest: float = 0.0
 
         # Bounded rationality: adaptive expectations (Dosi et al. 2010)
         # Initialised to the agent's starting income as the first expectation.
@@ -94,7 +98,8 @@ class Household(Agent):
         with adaptation speed ``expectation_adaptation_speed``.
         """
         wage_income = self.wage if self.employed else 0.0
-        realized = wage_income + self.transfer_income
+        realized = wage_income + self.transfer_income + self.dividends
+        self.dividends = 0.0
         self.income = realized
 
         alpha = self._behavior.expectation_adaptation_speed if self._behavior else 0.3
@@ -107,17 +112,22 @@ class Household(Agent):
         deduct the payment.  For renters, deduct rent.  If the household
         cannot afford the payment, the mortgage enters arrears.
         """
+        self.rent_and_interest = 0.0
         if self.mortgage is not None:
             payment = self.mortgage.monthly_payment
             if self.income + self.wealth >= payment:
-                self.mortgage.amortize()
+                owed = self.mortgage.outstanding
+                payment = self.mortgage.amortize()
                 self.mortgage.record_payment_made()
                 self.income -= payment
+                repaid = owed - self.mortgage.outstanding
+                self.rent_and_interest = payment - repaid
             else:
                 self.mortgage.record_missed_payment()
         elif self.tenure == "renter" and self.rent > 0:
-            actual = min(self.rent, self.income + self.wealth)
-            self.income -= actual
+            rent = max(min(self.rent, self.income + self.wealth), 0.0)
+            self.income -= rent
+            self.rent_and_interest = rent
 
     def _consume(self) -> None:
         """Determine consumption spending.
@@ -141,6 +151,12 @@ class Household(Agent):
         """Save unspent income."""
         self.savings = self.income - self.consumption
         self.wealth += self.savings
+
+    def refund(self, amount: float) -> None:
+        """Take back money for goods that the household could not buy."""
+        self.consumption -= amount
+        self.savings += amount
+        self.wealth += amount
 
     # ------------------------------------------------------------------
     # Housing decisions (used by the housing market)

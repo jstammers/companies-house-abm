@@ -39,7 +39,11 @@ if TYPE_CHECKING:
 
 @dataclass
 class PeriodRecord:
-    """Aggregate statistics recorded for a single period."""
+    """Aggregate statistics recorded for a single period.
+
+    ``gdp`` is the value of goods sold in the period.  Firms buy nothing from each
+    other, so sales are also value added.
+    """
 
     period: int = 0
     gdp: float = 0.0
@@ -449,7 +453,7 @@ class Simulation(Model):
         for i in range(n_owners):
             hh = self.households[i]
             prop = self.properties[prop_indices[i]]
-            prop.owner_id = hh.unique_id
+            prop.owner_id = str(hh.unique_id)
             hh.tenure = "owner_occupier"
             hh.property_id = prop.property_id
             hh.housing_wealth = prop.market_value
@@ -466,7 +470,7 @@ class Simulation(Model):
                 ]
                 rental_prop = self.properties[rental_idx]
                 rental_prop.is_rented = True
-                rental_prop.tenant_id = hh.unique_id
+                rental_prop.tenant_id = str(hh.unique_id)
                 hh.rent = rental_prop.rental_value
 
         # List vacant (unowned, unrented) properties for sale
@@ -482,9 +486,9 @@ class Simulation(Model):
             Number of foreclosures this period.
         """
         count = 0
-        banks_by_id = {bank.unique_id: bank for bank in self.banks}
+        banks_by_id = {str(bank.unique_id): bank for bank in self.banks}
         households_by_id = {
-            household.unique_id: household for household in self.households
+            str(household.unique_id): household for household in self.households
         }
         properties_by_id = {prop.property_id: prop for prop in self.properties}
         for mortgage in list(self.mortgages):
@@ -512,9 +516,7 @@ class Simulation(Model):
                 property_.owner_id = None
                 property_.on_market = False
 
-            self.mortgages = [
-                m for m in self.mortgages if m.mortgage_id != mortgage.mortgage_id
-            ]
+            self.mortgages.remove(mortgage)  # the housing market shares this list
             count += 1
         return count
 
@@ -574,8 +576,8 @@ class Simulation(Model):
         10. Housing market clears (bilateral matching).
         11. Government spending.
         12. Goods market clears.
-        13. Tax collection.
-        14. Government ends period (compute deficit/debt).
+        13. Tax collection, then profits, rents and interest are paid to owners.
+        14. Government ends period (compute deficit/debt) and plans the next one.
         15. Central bank observes inflation, output gap, house prices.
         16. Banks step (accounting).
 
@@ -662,27 +664,36 @@ class Simulation(Model):
         housing_state = self.housing_market.clear()
 
         # 11. Government spending
-        gdp = sum(firms.select(lambda firm: not firm.bankrupt).get("turnover"))
-        self.government.gdp_estimate = gdp
+        last_sales = firms.select(lambda firm: not firm.bankrupt).get("turnover")
+        self.government.gdp_estimate = sum(last_sales)
         self.government.calculate_spending()
 
         # 12. Goods market clears
         goods_state = self.goods_market.clear(rng=self.rng)
+        gdp = goods_state["total_sales"]
+        self.government.gdp_estimate = gdp
 
         # 13. Tax collection
+        paid_out = 0.0
         for firm in self.firms:
             if firm.profit > 0 and not firm.bankrupt:
                 tax = self.government.collect_corporate_tax(firm.profit)
-                firm.cash -= tax
+                paid_out += firm.pay_out_profit(tax)
 
         for hh in self.households:
             if hh.income > 0:
                 tax = self.government.collect_income_tax(hh.income)
                 hh.wealth -= tax
 
+        # The model does not say who owns firms, rented homes and banks, so every
+        # household gets an equal part of their income, to spend next period.
+        paid_out += sum(hh.rent_and_interest for hh in self.households)
+        for hh in self.households:
+            hh.dividends = paid_out / len(self.households)
+
         # 14. Government ends period
-        self.government.step()
         self.government.end_period()
+        self.government.step()
 
         # 15. Central bank observes
         # Clip the goods-market inflation before passing it to the Taylor rule.

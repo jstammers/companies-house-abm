@@ -28,6 +28,7 @@ class Government(Agent):
         deficit: Revenue minus expenditure (negative = deficit).
         debt: Accumulated deficits.
         gdp_estimate: Latest estimate of GDP for fiscal rule calculations.
+        spending_ratio: Planned spending as a fraction of GDP.
     """
 
     def __init__(
@@ -47,6 +48,9 @@ class Government(Agent):
         self.debt: float = 0.0
         self.gdp_estimate: float = 0.0
         self.transfer_spending: float = 0.0
+        self.spending_ratio: float = (
+            fiscal_rule.spending_gdp_ratio if fiscal_rule else 0.40
+        )
 
     # ------------------------------------------------------------------
     # Tax collection
@@ -90,8 +94,7 @@ class Government(Agent):
         Returns:
             Planned spending amount.
         """
-        ratio = self._fiscal.spending_gdp_ratio if self._fiscal else 0.40
-        self.expenditure = ratio * max(self.gdp_estimate, 0.0)
+        self.expenditure = self.spending_ratio * max(self.gdp_estimate, 0.0)
         return self.expenditure
 
     def pay_unemployment_benefit(
@@ -120,7 +123,8 @@ class Government(Agent):
     def step(self) -> None:
         """Execute one period of government behaviour.
 
-        Resets period flows and applies the fiscal rule.
+        Call it after :meth:`end_period`: it sets the spending of the next period
+        from the deficit of this one.
         """
         self._apply_fiscal_rule()
 
@@ -136,7 +140,11 @@ class Government(Agent):
         self.debt -= self.deficit  # deficit is negative → debt increases
 
     def _apply_fiscal_rule(self) -> None:
-        """Adjust spending toward the deficit target."""
+        """Move planned spending toward the deficit target.
+
+        Spending falls when the deficit is above its target, and rises when the
+        deficit is below it or there is a surplus.
+        """
         if self._fiscal and not self._fiscal.active:
             return
 
@@ -146,11 +154,9 @@ class Government(Agent):
         target = self._fiscal.deficit_target if self._fiscal else 0.03
         speed = self._fiscal.deficit_adjustment_speed if self._fiscal else 0.1
 
-        current_deficit_ratio = abs(self.deficit) / max(self.gdp_estimate, 1e-9)
-        gap = current_deficit_ratio - target
-        # If deficit too high, reduce spending
-        adjustment = speed * gap * self.gdp_estimate
-        self.expenditure = max(self.expenditure - adjustment, 0.0)
+        deficit_ratio = -self.deficit / self.gdp_estimate  # deficit is negative
+        self.spending_ratio += speed * (target - deficit_ratio)
+        self.spending_ratio = max(self.spending_ratio, 0.0)
 
     # ------------------------------------------------------------------
     # State reporting

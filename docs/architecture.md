@@ -97,7 +97,8 @@ packages/
 │       │   └── static/               # Frontend assets (index.html, app.js, styles.css)
 │       └── abm/                      # Agent-based model
 │           ├── config.py             # Frozen dataclass configuration + YAML loader
-│           ├── policy.py             # Dated changes to settings, for every model (docs/policies.md)
+│           ├── rules.py              # Taxes, interest rate rules, lending limits (docs/policies.md)
+│           ├── timeline.py           # When a rule applies
 │           ├── base.py               # Base classes of the Mesa models and agents
 │           ├── model.py              # Simulation orchestrator
 │           ├── uk_economy.py         # Toy UK economy (docs/uk-economy.md)

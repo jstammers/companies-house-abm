@@ -20,12 +20,11 @@ from companies_house_abm.abm.assets.security import RiskyAsset
 from companies_house_abm.abm.base import ConfiguredModel
 from companies_house_abm.abm.config import FinancialMarketConfig
 from companies_house_abm.abm.markets.asset_market import AssetMarket
-from companies_house_abm.abm.markets.funding import compute_haircuts
+from companies_house_abm.abm.markets.funding import usual_haircuts
+from companies_house_abm.abm.timeline import Timeline
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
-
-    from companies_house_abm.abm.policy import Policy
+    from companies_house_abm.abm.markets.funding import HaircutRule
 
 
 @dataclass
@@ -78,38 +77,26 @@ class FinancialSimulationResult:
 class FinancialSimulation(ConfiguredModel[FinancialMarketConfig]):
     """Standalone daily leveraged-asset-market simulation."""
 
-    fixed_settings = frozenset(
-        {
-            "days",
-            "seed",
-            "assets.classes",
-            "assets.count",
-            "assets.initial_daily_volume",
-            "assets.initial_price",
-            "investors.basket_size",
-            "investors.count",
-            "investors.portfolio_overlap",
-            "investors.rebalancing_speed",
-            "investors.target_leverage_mean",
-            "investors.target_leverage_std",
-            "liquidity.dealer_capital_per_dealer",
-            "liquidity.dealer_count",
-            "liquidity.dealer_inventory_limit_ratio",
-            "liquidity.slow_capital_replenishment",
-        }
-    )
-
     def __init__(
         self,
         config: FinancialMarketConfig | None = None,
-        policies: Iterable[Policy] = (),
+        *,
+        haircut_rule: Timeline[HaircutRule] | None = None,
     ) -> None:
+        """Create a simulation without agents.
+
+        Args:
+            config: The settings.
+            haircut_rule: How lenders set haircuts, by day. The settings give the usual
+                rule.
+        """
         config = config or FinancialMarketConfig()
-        super().__init__(config, policies, seed=config.seed)
+        super().__init__(config, seed=config.seed)
         self.assets: list[RiskyAsset] = []
         self.investors: list[LeveragedInvestor] = []
         self.dealer: Dealer | None = None
         self.market = AssetMarket(self)
+        self.haircut_rule = haircut_rule or Timeline(self.market.haircut_rule)
         self.current_day = 0
         self.latest_record = DailyRecord()
 
@@ -117,10 +104,11 @@ class FinancialSimulation(ConfiguredModel[FinancialMarketConfig]):
     def from_config(
         cls,
         config: FinancialMarketConfig | None = None,
-        policies: Iterable[Policy] = (),
+        *,
+        haircut_rule: Timeline[HaircutRule] | None = None,
     ) -> FinancialSimulation:
         """Create and populate a simulation ready to :meth:`run`."""
-        sim = cls(config, policies)
+        sim = cls(config, haircut_rule=haircut_rule)
         sim.initialize_agents()
         return sim
 
@@ -134,15 +122,9 @@ class FinancialSimulation(ConfiguredModel[FinancialMarketConfig]):
         rng = self.rng
         n_assets = cfg.assets.count
         # Haircut lenders ask at normal volatility; leverage targets refer to it
-        normal_haircut = float(
-            compute_haircuts(
-                np.array([cfg.assets.fundamental_vol]),
-                cfg.margin.var_multiplier,
-                cfg.margin.haircut_min,
-                cfg.margin.haircut_max,
-                cfg.margin.procyclical_haircuts,
-            )[0]
-        )
+        normal = np.array([cfg.assets.fundamental_vol])
+        rule = usual_haircuts(cfg.margin)
+        normal_haircut = float(rule.haircuts(normal, normal)[0])
 
         self.assets = [
             RiskyAsset(
@@ -252,7 +234,7 @@ class FinancialSimulation(ConfiguredModel[FinancialMarketConfig]):
     def step(self) -> None:
         """Execute a single trading day using the Mesa model API."""
         self.current_day = self.steps
-        self.apply_policies()
+        self.market.haircut_rule = self.haircut_rule.at(self.steps - 1)
         state = self.market.step(self.current_day, self.rng)
         self.latest_record = self._record_from_state(state)
 

@@ -1,7 +1,7 @@
 """Historical scenario definitions for the UK housing market ABM.
 
 A :class:`HistoricalScenario` bundles exogenous time-series inputs
-(Bank Rate, mortgage rates, income growth) with the policies of the
+(Bank Rate, mortgage rates, income growth) with the rules of the
 time (FPC caps, stamp duty changes) so that the simulation can be
 driven by actual UK data.
 
@@ -14,10 +14,27 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING
+from functools import partial
+from typing import TYPE_CHECKING, cast
+
+from companies_house_abm.abm.config import ModelConfig
+from companies_house_abm.abm.timeline import Timeline, delay_all
 
 if TYPE_CHECKING:
-    from companies_house_abm.abm.policy import Policy
+    from collections.abc import Callable, Mapping
+
+    from companies_house_abm.abm.model import EconomyRules
+
+
+def usual_rules(config: ModelConfig) -> EconomyRules:  # noqa: ARG001
+    """Leave every rule as the settings have it."""
+    return {}
+
+
+def _delayed(
+    rules: Callable[[ModelConfig], EconomyRules], periods: int, config: ModelConfig
+) -> EconomyRules:
+    return delay_all(rules(config), periods)
 
 
 @dataclass(frozen=True)
@@ -37,7 +54,8 @@ class HistoricalScenario:
         mortgage_rate_path: Effective mortgage rate as decimal fractions.
         income_growth_path: Quarter-on-quarter nominal earnings growth
             as decimal fractions (e.g. 0.005 for 0.5% quarterly growth).
-        policies: Changes to rules and taxes at their dates, sorted by start.
+        rules: Returns the taxes, lending rules and conditions that changed in the
+            period. It is given the settings of the run, which hold the usual ones.
         actual_hpi: Actual UK average house prices per quarter (for validation).
         actual_transactions: Actual residential transactions per quarter.
         data_quality: Where each input series came from: ``"live"``,
@@ -51,7 +69,7 @@ class HistoricalScenario:
     bank_rate_path: list[float]
     mortgage_rate_path: list[float]
     income_growth_path: list[float]
-    policies: list[Policy] = field(default_factory=list)
+    rules: Callable[[ModelConfig], EconomyRules] = usual_rules
     actual_hpi: list[float] = field(default_factory=list)
     actual_transactions: list[int] = field(default_factory=list)
     data_quality: dict[str, str] = field(default_factory=dict)
@@ -66,11 +84,25 @@ class HistoricalScenario:
         first = int(match[1]) * 4 + int(match[2]) - 1
         return [f"{q // 4}Q{q % 4 + 1}" for q in range(first, first + self.n_periods)]
 
+    @property
+    def events(self) -> list[tuple[int, str]]:
+        """What changed in the rules and conditions, with the period of each change."""
+        rules = self.rules(
+            ModelConfig()
+        )  # dates and notes are the same for any settings
+        timelines = cast("Mapping[str, Timeline]", rules).values()
+        return sorted(
+            (change.start, change.note)
+            for timeline in timelines
+            for change in timeline.changes
+            if change.note and 0 <= change.start < self.n_periods
+        )
+
     def between(self, start: str, end: str) -> HistoricalScenario:
         """Return the part of the scenario from one quarter to another, both included.
 
         It begins with the house prices and pay of the new start, and keeps the
-        policies that were already in force by then.
+        rules that were already in force by then.
 
         Args:
             start: First quarter (e.g. ``"2015Q1"``).
@@ -99,7 +131,7 @@ class HistoricalScenario:
             bank_rate_path=self.bank_rate_path[first:last],
             mortgage_rate_path=self.mortgage_rate_path[first:last],
             income_growth_path=self.income_growth_path[first:last],
-            policies=[policy.delayed(-first) for policy in self.policies],
+            rules=partial(_delayed, self.rules, -first),
             actual_hpi=prices,
             actual_transactions=self.actual_transactions[first:last],
         )

@@ -7,8 +7,12 @@ from unittest.mock import patch
 
 import pytest
 
-from companies_house_abm.abm.config import ModelConfig
-from companies_house_abm.abm.policy import settings_in
+from companies_house_abm.abm.config import (
+    HousingMarketConfig,
+    ModelConfig,
+    MortgageConfig,
+)
+from companies_house_abm.abm.rules import FlatTax
 from companies_house_abm.abm.scenarios import HistoricalScenario
 from companies_house_abm.calibration.scenarios import (
     _compute_growth_rates,
@@ -125,12 +129,11 @@ class TestBuildUk2013_2024:
         assert len(scenario.actual_hpi) == 48
         assert scenario.actual_hpi[0] == pytest.approx(155_385, rel=0.01)
 
-    def test_policies(self):
+    def test_events(self):
 
         scenario = build_uk_2013_2024()
         starts = {
-            scenario.quarter_labels[policy.start]: policy.name
-            for policy in scenario.policies
+            scenario.quarter_labels[start]: note for start, note in scenario.events
         }
         assert list(starts) == sorted(starts)
         assert "Help to Buy" in starts["2013Q2"]
@@ -151,11 +154,26 @@ class TestBuildUk2013_2024:
         assert part.initial_pay_level * math.prod(growth[28:]) == pytest.approx(
             whole.initial_pay_level * math.prod(growth)
         )
+        rules, later = whole.rules(ModelConfig()), part.rules(ModelConfig())
+        assert rules.keys() == later.keys()
         for period in range(8):
-            assert settings_in(ModelConfig(), part.policies, period) == settings_in(
-                ModelConfig(), whole.policies, period + 28
-            )
-        assert settings_in(ModelConfig(), part.policies, 0).mortgage.max_ltv == 0.95
+            assert [t.at(period) for t in later.values()] == [
+                t.at(period + 28) for t in rules.values()
+            ]
+        assert later["max_loan_to_value"].at(0) == 0.95
+        assert [start for start, _ in part.events] == [2, 7]
+
+    def test_usual_rules_come_from_the_settings_of_the_run(self):
+
+        market = HousingMarketConfig(search_share=0.2, transaction_cost=0.01)
+        config = ModelConfig(
+            housing_market=market, mortgage=MortgageConfig(max_ltv=0.8, max_dti=3.0)
+        )
+        rules = build_uk_2013_2024().rules(config)
+        assert rules["buyer_search"].at(0) == 0.2
+        assert rules["stamp_duty"].at(0) == FlatTax(0.01)
+        assert rules["max_loan_to_value"].at(0) == 0.8
+        assert rules["loan_limit"].at(0) == config.loan_limit
 
     @pytest.mark.parametrize(
         ("start", "end", "message"),

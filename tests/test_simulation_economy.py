@@ -9,7 +9,7 @@ import pytest
 
 from companies_house_abm.abm.config import load_config
 from companies_house_abm.abm.model import Simulation
-from companies_house_abm.abm.policy import Policy
+from companies_house_abm.abm.timeline import Timeline
 
 
 def _money(simulation: Simulation) -> float:
@@ -116,11 +116,11 @@ def _house_price(rate: float, pay: float = 1.0) -> float:
     for seed in (1, 2, 3):
         config = load_config()
         config = replace(config, simulation=replace(config.simulation, seed=seed))
-        policies = [
-            Policy(set={"mortgage.rate_override": rate}),
-            Policy(periods=1, set={"labor_market.pay_growth": pay - 1}),
-        ]
-        simulation = Simulation(config, policies)
+        simulation = Simulation(
+            config,
+            mortgage_rate=Timeline(rate),
+            pay_growth=Timeline(0.0).during(0, 1, pay - 1),
+        )
         simulation.initialize_agents()
         prices.append(simulation.run(periods=20).records[-1].average_house_price)
     return statistics.mean(prices)

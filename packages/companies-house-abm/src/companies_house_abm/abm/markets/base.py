@@ -26,7 +26,7 @@ class BaseMarket[C](ABC):
 
     @property
     def config(self) -> C:
-        """The settings in force."""
+        """The settings of the model."""
         return self.model.config
 
     @abstractmethod

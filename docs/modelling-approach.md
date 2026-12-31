@@ -140,7 +140,8 @@ All parameters are stored in `config/model_parameters.yml` and loaded into froze
 | `policy.government` | Tax rates, spending ratio, transfers |
 | `markets.*` | Price adjustment speed, matching efficiency |
 
-To change a parameter part of the way through a run, use a [policy](policies.md).
+Parameters stay the same during a run. Taxes, lending limits and other rules can change: see
+[Policies](policies.md).
 
 ## Validation Targets
 

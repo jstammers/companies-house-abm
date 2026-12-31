@@ -143,10 +143,10 @@ def _(mo, plt, result, scenario):
     )
 
     # Shade regulatory events
-    for _policy in scenario.policies:
-        if _policy.start < len(quarters):
+    for _start, _note in scenario.events:
+        if _start < len(quarters):
             ax1.axvline(
-                _policy.start,
+                _start,
                 color="grey",
                 linestyle=":",
                 alpha=0.4,
@@ -205,10 +205,10 @@ def _(mo, plt, result, scenario):
     ax2a.grid(True, alpha=0.3)
 
     # Regulatory events
-    for _policy in scenario.policies:
-        if _policy.start < n:
-            ax2a.axvline(_policy.start, color="grey", linestyle=":", alpha=0.4)
-            ax2b.axvline(_policy.start, color="grey", linestyle=":", alpha=0.4)
+    for _start, _note in scenario.events:
+        if _start < n:
+            ax2a.axvline(_start, color="grey", linestyle=":", alpha=0.4)
+            ax2b.axvline(_start, color="grey", linestyle=":", alpha=0.4)
 
     # Transactions
     sim_txns = [r.housing_transactions for r in result.records]
@@ -280,8 +280,8 @@ def _(fig3, mo):
 def _(mo, result, scenario):
     # Regulatory event timeline
     events_md = "## Regulatory Event Timeline\n\n| Period | Quarter | Description |\n|--------|---------|-------------|\n"
-    for _policy in scenario.policies:
-        events_md += f"| {_policy.start} | {scenario.quarter_labels[_policy.start]} | {_policy.name} |\n"
+    for _start, _note in scenario.events:
+        events_md += f"| {_start} | {scenario.quarter_labels[_start]} | {_note} |\n"
 
     events_md += f"\n**Price correlation**: {result.price_correlation():.3f}  \n"
     events_md += f"**Price RMSE**: £{result.price_rmse():,.0f}  \n"

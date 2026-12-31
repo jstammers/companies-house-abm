@@ -11,17 +11,22 @@ Usage::
 
     scenario = build_uk_2013_2024()
     # scenario.bank_rate_path[0]  -> 0.005 (0.50% in 2013Q1)
-    # scenario.policies           -> [Policy(...), ...]
+    # scenario.events             -> [(1, "Help to Buy ..."), ...]
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from companies_house_abm.abm.policy import Policy
+from companies_house_abm.abm.rules import FlatTax, IncomeLimit, StressTest, Strictest
 from companies_house_abm.abm.scenarios import HistoricalScenario
+from companies_house_abm.abm.timeline import Timeline
 from uk_data.adapters.historical_quarterly import fetch_history
+
+if TYPE_CHECKING:
+    from companies_house_abm.abm.config import ModelConfig
+    from companies_house_abm.abm.model import EconomyRules
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +61,40 @@ def _compute_growth_rates(levels: list[float]) -> list[float]:
         else:
             rates.append(0.0)
     return rates
+
+
+def rules_2013_2024(config: ModelConfig) -> EconomyRules:
+    """Return what changed in taxes, lending rules and the housing market.
+
+    Periods count quarters from 2013Q1.
+
+    Args:
+        config: Settings with the usual rules, for the times when nothing differed.
+    """
+    fees = config.housing_market.transaction_cost
+    return {
+        # Modelled as a smaller deposit
+        "max_loan_to_value": Timeline(config.mortgage.max_ltv).since(
+            1, 0.95, "Help to Buy equity loan launched (April 2013)"
+        ),
+        # Limits loans above 4.5 times income, and asks lenders to check that borrowers
+        # could pay a rate 3 points higher. The usual settings already do both.
+        "loan_limit": Timeline(config.loan_limit).since(
+            5,
+            Strictest((IncomeLimit(4.5), StressTest(margin=0.03))),
+            "MMR: FPC formalises DTI cap and affordability stress test",
+        ),
+        # Spread over all buyers, as the model does not tell second homes apart. In the
+        # holiday, most sales were below the new threshold of GBP 500,000.
+        "stamp_duty": Timeline(FlatTax(fees))
+        .since(12, FlatTax(0.06), "3% stamp duty surcharge on additional properties")
+        .during(30, 35, FlatTax(0.02), "COVID stamp duty holiday (July 2020)")
+        .since(35, FlatTax(0.05), "Stamp duty holiday ends, normal rates resume"),
+        # Fewer people look for a home
+        "buyer_search": Timeline(config.housing_market.search_share).during(
+            13, 15, 0.038, "Brexit vote: demand uncertainty shock"
+        ),
+    }
 
 
 def build_uk_2013_2024() -> HistoricalScenario:
@@ -94,60 +133,7 @@ def build_uk_2013_2024() -> HistoricalScenario:
     income_growth_path = _compute_growth_rates(values["earnings_index"])
     actual_transactions = [int(v) for v in values["transactions"]]
 
-    # The rules and taxes of the time. Starts count quarters from 2013Q1.
-    policies = [
-        # Modelled as a smaller deposit
-        Policy(
-            "Help to Buy equity loan launched (April 2013)",
-            start=1,
-            set={"mortgage.max_ltv": 0.95},
-        ),
-        # The FPC limits loans above 4.5 times income, and asks lenders to check that
-        # borrowers could pay a rate 3 points higher
-        Policy(
-            "MMR: FPC formalises DTI cap and affordability stress test",
-            start=5,
-            set={"mortgage.max_dti": 4.5, "mortgage.stress_test_buffer": 0.03},
-        ),
-        # Spread over all buyers, as the model does not tell second homes apart
-        Policy(
-            "3% stamp duty surcharge on additional properties",
-            start=12,
-            set={"housing_market.transaction_cost": 0.06},
-        ),
-        # Fewer people look for a home
-        Policy(
-            "Brexit vote: demand uncertainty shock",
-            start=13,
-            periods=2,
-            set={"housing_market.search_share": 0.038},
-        ),
-        # Most sales are below the new threshold of GBP 500,000
-        Policy(
-            "COVID stamp duty holiday (July 2020)",
-            start=30,
-            periods=5,
-            set={"housing_market.transaction_cost": 0.02},
-        ),
-        Policy(
-            "Stamp duty holiday ends, normal rates resume",
-            start=35,
-            set={"housing_market.transaction_cost": 0.05},
-        ),
-        # Only matters in runs without the mortgage rates of the time, which include it
-        Policy(
-            "Mini-budget crisis: mortgage spread spike",
-            start=39,
-            periods=2,
-            set={"mortgage.mortgage_spread": 0.030},
-        ),
-    ]
-
-    logger.info(
-        "Built UK 2013-2024 scenario: %d periods, %d policies",
-        n_periods,
-        len(policies),
-    )
+    logger.info("Built UK 2013-2024 scenario: %d periods", n_periods)
 
     return HistoricalScenario(
         name="uk_2013_2024",
@@ -157,7 +143,7 @@ def build_uk_2013_2024() -> HistoricalScenario:
         bank_rate_path=bank_rate_path,
         mortgage_rate_path=mortgage_rate_path,
         income_growth_path=income_growth_path,
-        policies=policies,
+        rules=rules_2013_2024,
         actual_hpi=hpi_values,
         actual_transactions=actual_transactions,
         # The model's settings describe pay at the end of the scenario

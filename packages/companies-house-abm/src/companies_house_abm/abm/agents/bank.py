@@ -58,6 +58,10 @@ class Bank(EconomyAgent):
         self.mortgage_book: float = 0.0
         self.mortgage_npl: float = 0.0
         self.mortgage_rate: float = 0.04
+        # Set by the regulator
+        self.capital_requirement: float = self.config.banks.capital_requirement
+        self.loan_limit = self.config.loan_limit
+        self.max_ltv: float = self.config.mortgage.max_ltv
         self.mortgage_count: int = 0
 
     # ------------------------------------------------------------------
@@ -84,9 +88,8 @@ class Bank(EconomyAgent):
     @property
     def meets_capital_requirement(self) -> bool:
         """Whether the bank satisfies the regulatory capital requirement."""
-        req = self.config.banks.capital_requirement
         buffer = self.config.bank_behavior.capital_buffer
-        return self.capital_ratio >= req + buffer
+        return self.capital_ratio >= self.capital_requirement + buffer
 
     # ------------------------------------------------------------------
     # Step logic
@@ -225,16 +228,17 @@ class Bank(EconomyAgent):
     # Mortgage interface used by the housing market
     # ------------------------------------------------------------------
 
-    def set_mortgage_rate(self, policy_rate: float) -> None:
-        """Set the mortgage rate based on the policy rate.
+    def set_mortgage_rate(
+        self, policy_rate: float, observed: float | None = None
+    ) -> None:
+        """Set the mortgage rate from the policy rate, a spread and unpaid loans.
 
         Args:
-            policy_rate: Current central bank policy rate.  Not used if the setting
-                ``mortgage.rate_override`` gives the mortgage rate.
+            policy_rate: Current central bank policy rate.
+            observed: Rate to charge instead, for runs that follow real data.
         """
-        override = self.config.mortgage.rate_override
-        if override is not None:
-            self.mortgage_rate = override
+        if observed is not None:
+            self.mortgage_rate = observed
             return
         spread = self.config.mortgage.mortgage_spread
         risk = self.config.bank_behavior.risk_premium_sensitivity
@@ -273,29 +277,9 @@ class Bank(EconomyAgent):
             return False
         return loan_amount <= self.max_loan(annual_income)
 
-    @property
-    def max_ltv(self) -> float:
-        """Largest loan as a share of the value of the home."""
-        return self.config.mortgage.max_ltv
-
     def max_loan(self, annual_income: float) -> float:
-        """Return the largest mortgage that a borrower's income allows.
-
-        It is limited by the debt-to-income cap, and by a stress test: payments at
-        the current rate plus a buffer must stay below 40% of gross income.
-        """
-        max_dti = self.config.mortgage.max_dti
-        stress_buffer = self.config.mortgage.stress_test_buffer
-        stressed_rate = self.mortgage_rate + stress_buffer
-        monthly_rate = stressed_rate / 12.0
-        term = self.config.mortgage.default_term_months
-        if monthly_rate > 0:
-            factor = (1.0 + monthly_rate) ** term
-            payment_per_pound = monthly_rate * factor / (factor - 1.0)
-        else:
-            payment_per_pound = 1.0 / term
-        affordable = 0.40 * annual_income / 12.0 / payment_per_pound
-        return max(min(max_dti * annual_income, affordable), 0.0)
+        """Return the largest mortgage that a borrower's income allows."""
+        return max(self.loan_limit.multiple(self.mortgage_rate) * annual_income, 0.0)
 
     def reprice(self, mortgage: Mortgage) -> None:
         """Charge the current rate on a mortgage that is not in a fixed period."""

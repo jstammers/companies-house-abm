@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, fields
 from itertools import chain
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypedDict, Unpack
 
 import numpy as np
 from mesa.agent import AgentSet
@@ -24,7 +24,6 @@ from companies_house_abm.abm.base import ConfiguredModel
 from companies_house_abm.abm.config import (
     PERCENTILES,
     PERIODS_PER_YEAR,
-    SHARED_NAMES,
     FirmProfile,
     ModelConfig,
     load_config,
@@ -33,13 +32,13 @@ from companies_house_abm.abm.markets.credit import CreditMarket
 from companies_house_abm.abm.markets.goods import GoodsMarket
 from companies_house_abm.abm.markets.housing import HousingMarket
 from companies_house_abm.abm.markets.labor import LaborMarket
+from companies_house_abm.abm.timeline import Timeline
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
     from pathlib import Path
     from typing import Any
 
-    from companies_house_abm.abm.policy import Policy
+    from companies_house_abm.abm.rules import LoanLimit, RateRule, Tax
 
 
 @dataclass
@@ -122,6 +121,23 @@ class SimulationDataCollector(DataCollector):
         return lambda model: getattr(model.latest_record, name)
 
 
+class EconomyRules(TypedDict, total=False):
+    """What :class:`Simulation` accepts, for functions that pass it on."""
+
+    income_tax: Timeline[Tax]
+    profits_tax: Timeline[Tax]
+    stamp_duty: Timeline[Tax]
+    public_spending: Timeline[float]
+    benefit_rate: Timeline[float]
+    rate_rule: Timeline[RateRule]
+    capital_requirement: Timeline[float]
+    loan_limit: Timeline[LoanLimit]
+    max_loan_to_value: Timeline[float]
+    mortgage_rate: Timeline[float | None]
+    pay_growth: Timeline[float]
+    buyer_search: Timeline[float]
+
+
 class Simulation(ConfiguredModel[ModelConfig]):
     """The top-level simulation orchestrator.
 
@@ -131,8 +147,7 @@ class Simulation(ConfiguredModel[ModelConfig]):
         result = sim.run()
 
     Attributes:
-        config: The settings in force.
-        policies: Changes to the settings during the run.
+        config: The settings.
         firms: List of firm agents.
         households: List of household agents.
         banks: List of bank agents.
@@ -144,35 +159,46 @@ class Simulation(ConfiguredModel[ModelConfig]):
         current_period: The current simulation period.
     """
 
-    # Whole sections come first. A test checks that nothing else is left unread.
-    fixed_settings = frozenset(
-        {
-            "simulation",
-            "firms",
-            "households",
-            "properties",
-            "goods_market",
-            "financial_market",
-            "banks.count",
-            "banks.reserve_requirement",
-            "credit_market.collateral_requirement",
-            "firm_behavior.investment_sensitivity",
-            "firm_behavior.price_markup",
-            "firm_behavior.wage_adjustment_speed",
-            "fiscal_rule.tax_progressivity",
-            "household_behavior.reservation_wage_ratio",
-            "housing_market.rental_yield",
-            "labor_market.phillips_curve_slope",
-            "transfers.pension_ratio",
-        }
-    )
-    shared_names = SHARED_NAMES
-
     def __init__(
-        self, config: ModelConfig | None = None, policies: Iterable[Policy] = ()
+        self,
+        config: ModelConfig | None = None,
+        *,
+        income_tax: Timeline[Tax] | None = None,
+        profits_tax: Timeline[Tax] | None = None,
+        stamp_duty: Timeline[Tax] | None = None,
+        public_spending: Timeline[float] | None = None,
+        benefit_rate: Timeline[float] | None = None,
+        rate_rule: Timeline[RateRule] | None = None,
+        capital_requirement: Timeline[float] | None = None,
+        loan_limit: Timeline[LoanLimit] | None = None,
+        max_loan_to_value: Timeline[float] | None = None,
+        mortgage_rate: Timeline[float | None] | None = None,
+        pay_growth: Timeline[float] | None = None,
+        buyer_search: Timeline[float] | None = None,
     ) -> None:
+        """Create a simulation without firms, households and banks.
+
+        The settings give the usual rules. Pass only the ones to change. Amounts are
+        per quarter, so the bands of an income or profits tax are, too.
+
+        Args:
+            config: The settings.
+            income_tax: Tax on the income of households.
+            profits_tax: Tax on the profits of firms.
+            stamp_duty: What buyers of homes pay on top of the price.
+            public_spending: Planned government spending as a share of GDP.
+            benefit_rate: Unemployment benefit as a share of the average wage.
+            rate_rule: How the central bank sets its rate.
+            capital_requirement: Least capital of a bank as a share of its loans.
+            loan_limit: How much people can borrow for their income.
+            max_loan_to_value: Largest mortgage as a share of the price.
+            mortgage_rate: Mortgage rate from real data. With ``None``, banks set it.
+            pay_growth: Rise in all pay and rents per quarter, from outside the model.
+            buyer_search: Part of the households that want to buy which looks for a
+                home in a quarter.
+        """
         config = config or load_config()
-        super().__init__(config, policies, seed=config.simulation.seed)
+        super().__init__(config, seed=config.simulation.seed)
         self.latest_record = PeriodRecord()
         self.datacollector = SimulationDataCollector()
 
@@ -192,6 +218,25 @@ class Simulation(ConfiguredModel[ModelConfig]):
         self.labor_market = LaborMarket(self)
         self.credit_market = CreditMarket(self)
         self.housing_market = HousingMarket(self)
+
+        # Rules in every period. The usual ones are those the institutions start with.
+        government = self.government
+        self.income_tax = income_tax or Timeline(government.income_tax)
+        self.profits_tax = profits_tax or Timeline(government.profits_tax)
+        self.stamp_duty = stamp_duty or Timeline(self.housing_market.stamp_duty)
+        self.public_spending = public_spending or Timeline(government.spending_ratio)
+        self.benefit_rate = benefit_rate or Timeline(government.benefit_rate)
+        self.rate_rule = rate_rule or Timeline(self.central_bank.rule)
+        self.capital_requirement = capital_requirement or Timeline(
+            config.banks.capital_requirement
+        )
+        self.loan_limit = loan_limit or Timeline(config.loan_limit)
+        self.max_loan_to_value = max_loan_to_value or Timeline(config.mortgage.max_ltv)
+
+        # Conditions from outside the model
+        self.mortgage_rate = mortgage_rate or Timeline(None)
+        self.pay_growth = pay_growth or Timeline(0.0)
+        self.buyer_search = buyer_search or Timeline(self.housing_market.search_share)
 
         self.current_period: int = 0
 
@@ -235,20 +280,20 @@ class Simulation(ConfiguredModel[ModelConfig]):
 
     @classmethod
     def from_config(
-        cls, path: Path | None = None, policies: Iterable[Policy] = ()
+        cls, path: Path | None = None, **rules: Unpack[EconomyRules]
     ) -> Simulation:
         """Create a simulation from a YAML configuration file.
 
         Args:
             path: Path to configuration YAML.  Uses defaults when *None*.
-            policies: Changes to the settings during the run.
+            **rules: Rules and conditions that differ from the settings.
 
         Returns:
             A configured :class:`Simulation` instance with initialised
             agents.
         """
         config = load_config(path)
-        sim = cls(config, policies)
+        sim = cls(config, **rules)
         sim.initialize_agents()
         return sim
 
@@ -599,10 +644,24 @@ class Simulation(ConfiguredModel[ModelConfig]):
     def step(self) -> None:
         """Execute a single simulation period using the Mesa model API."""
         self.current_period = self.steps
-        self.apply_policies()
-        self._raise_pay(self.config.labor_market.pay_growth)
+        self._begin_period(self.steps - 1)
         self.latest_record = self._period_step()
         self.datacollector.collect(self)
+
+    def _begin_period(self, period: int) -> None:
+        """Hand out the rules and conditions of the period that is starting."""
+        self.government.income_tax = self.income_tax.at(period)
+        self.government.profits_tax = self.profits_tax.at(period)
+        self.government.benefit_rate = self.benefit_rate.at(period)
+        self.government.plan_spending(self.public_spending.at(period))
+        self.central_bank.rule = self.rate_rule.at(period)
+        for bank in self.banks:
+            bank.capital_requirement = self.capital_requirement.at(period)
+            bank.loan_limit = self.loan_limit.at(period)
+            bank.max_ltv = self.max_loan_to_value.at(period)
+        self.housing_market.stamp_duty = self.stamp_duty.at(period)
+        self.housing_market.search_share = self.buyer_search.at(period)
+        self._raise_pay(self.pay_growth.at(period))
 
     def _raise_pay(self, growth: float) -> None:
         """Raise all pay, and rents with it.
@@ -657,7 +716,11 @@ class Simulation(ConfiguredModel[ModelConfig]):
 
         # 3. Banks update lending rates and mortgage rates
         banks.do("set_policy_rate", self.central_bank.policy_rate)
-        banks.do("set_mortgage_rate", self.central_bank.policy_rate)
+        banks.do(
+            "set_mortgage_rate",
+            self.central_bank.policy_rate,
+            observed=self.mortgage_rate.at(self.steps - 1),
+        )
 
         # 4. Credit market clears
         self.credit_market.clear()
@@ -687,7 +750,7 @@ class Simulation(ConfiguredModel[ModelConfig]):
                 per_hh,
             )
 
-        households.set("income_tax_rate", self.government.income_tax_rate)
+        households.set("income_tax", self.government.income_tax)
         households.do("step")
         self._update_mortgages()
 
@@ -765,26 +828,8 @@ class Simulation(ConfiguredModel[ModelConfig]):
         self.government.step()
 
         # 15. Central bank observes
-        # Clip the goods-market inflation before passing it to the Taylor rule.
-        # The goods-market price index tracks abstract firm unit-cost prices, not
-        # a calibrated CPI.  Its period-on-period variance is far larger than real
-        # CPI movements, and feeding raw spikes (often >100 %) into the Taylor
-        # rule sends interest rates to implausible levels and shuts down the
-        # housing market.  A ±5 % clip per period is consistent with the range
-        # over which the Taylor rule is designed to operate.
-        # Clip at the central bank's own inflation target (2 %).  When goods-market
-        # inflation is at or above target the Taylor rule holds the rate steady;
-        # it only cuts rates when observed inflation falls below target.  This
-        # prevents the accumulated goods-market price volatility (driven by
-        # firm repricing, not real CPI) from pushing the policy rate above the
-        # break-even mortgage affordability threshold and shutting down housing
-        # market transactions for extended periods.
-        _INFLATION_CLIP = self.central_bank.inflation_target
-        clipped_inflation = max(
-            min(goods_state["inflation"], _INFLATION_CLIP), -_INFLATION_CLIP
-        )
         self.central_bank.update_observations(
-            inflation=clipped_inflation,
+            inflation=goods_state["inflation"],
             output_gap=0.0,  # simplified: no potential GDP estimation yet
         )
 

@@ -17,7 +17,7 @@ import numpy as np
 
 from companies_house_abm.abm.config import FinancialMarketConfig
 from companies_house_abm.abm.markets.base import BaseMarket
-from companies_house_abm.abm.markets.funding import compute_haircuts
+from companies_house_abm.abm.markets.funding import usual_haircuts
 
 if TYPE_CHECKING:
     from numpy.random import Generator
@@ -33,6 +33,7 @@ class AssetMarket(BaseMarket[FinancialMarketConfig]):
 
     def __init__(self, model: ConfiguredModel[FinancialMarketConfig]) -> None:
         super().__init__(model)
+        self.haircut_rule = usual_haircuts(self.config.margin)
         self.assets: list[RiskyAsset] = []
         self.investors: list[LeveragedInvestor] = []
         self.dealer: Dealer | None = None
@@ -95,18 +96,8 @@ class AssetMarket(BaseMarket[FinancialMarketConfig]):
             asset.fundamental_value = max(asset.fundamental_value, 1e-6)
 
     def _update_haircuts(self) -> None:
-        """Step 3: lenders set procyclical haircuts (M2)."""
-        cfg = self.config.margin
-        if cfg.frozen_haircuts:
-            return
-        vol = self._volatility()
-        haircuts = compute_haircuts(
-            vol,
-            cfg.var_multiplier,
-            cfg.haircut_min,
-            cfg.haircut_max,
-            cfg.procyclical_haircuts,
-        )
+        """Step 3: lenders set haircuts (M2)."""
+        haircuts = self.haircut_rule.haircuts(self._volatility(), self._haircuts())
         for asset, h in zip(self.assets, haircuts, strict=True):
             asset.haircut = float(h)
 

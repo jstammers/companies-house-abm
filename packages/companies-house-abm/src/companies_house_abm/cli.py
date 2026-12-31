@@ -570,7 +570,7 @@ def simulate_historical(
     """Run a historical UK housing market simulation.
 
     Drives the ABM with actual Bank Rate, mortgage rate, and income
-    data from the specified period, applying the policies of the time
+    data from the specified period, with the rules of the time
     (MMR, stamp duty changes, COVID measures) at their historical
     dates.  Compares simulated house prices against actual UK HPI.
 
@@ -608,7 +608,8 @@ def simulate_historical(
             raise typer.Exit(code=1) from None
 
     typer.echo(
-        f"Scenario: {scenario.n_periods} periods, {len(scenario.policies)} policies"
+        f"Scenario: {scenario.n_periods} periods, "
+        f"{len(scenario.events)} changes in the rules"
     )
 
     typer.echo("Running historical simulation...")

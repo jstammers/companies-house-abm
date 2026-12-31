@@ -41,7 +41,7 @@ All new code lives under `packages/companies-house-abm/src/companies_house_abm/`
 | `abm/assets/security.py` | `RiskyAsset` — price, fundamental value, ADV, EWMA volatility, haircut, undigested order flow, M4 (price impact) |
 | `abm/agents/investor.py` | `LeveragedInvestor` — M1 (position-taking), M3 (margin calls) |
 | `abm/agents/dealer.py` | `Dealer` — M5 (capital-limited liquidity supply) |
-| `abm/markets/funding.py` | `compute_haircuts` — M2 (procyclical haircuts) |
+| `abm/markets/funding.py` | `RiskBasedHaircuts` — M2 (procyclical haircuts) — and the fixed ones to compare with |
 | `abm/markets/asset_market.py` | `AssetMarket` — the within-day sequence (§5.5), M6 (mark-to-market), M8 (default resolution), and the fire-sale cascade iteration |
 | `abm/financial_model.py` | `FinancialSimulation` — the standalone daily `Model`, mirroring the existing quarterly `Simulation`'s structure |
 | `reporting/financial_metrics.py` | Tier 1/2 validation diagnostics (Hill tail exponent, ACF, skew/kurtosis, leverage effect, procyclicality) |

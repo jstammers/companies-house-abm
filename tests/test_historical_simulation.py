@@ -24,8 +24,9 @@ from companies_house_abm.abm.historical_simulation import (
     HistoricalSimulation,
 )
 from companies_house_abm.abm.model import PeriodRecord
-from companies_house_abm.abm.policy import Policy
+from companies_house_abm.abm.rules import HeldRate
 from companies_house_abm.abm.scenarios import HistoricalScenario
+from companies_house_abm.abm.timeline import Timeline
 from companies_house_abm.reporting.evaluation import evaluate_historical
 
 
@@ -62,11 +63,12 @@ class TestHistoricalSimulation:
         result = hsim.run()
         assert len(result.records) == 4
 
-    def test_taylor_rule_disabled(self):
+    def test_bank_rate_replaces_the_rule_of_the_central_bank(self):
         scenario = _mini_scenario()
         hsim = HistoricalSimulation(scenario, base_config=_mini_config())
         # Taylor rule should be disabled in the simulation config
-        assert not hsim._sim.config.taylor_rule.active
+        rules = [hsim._sim.rate_rule.at(t) for t in range(4)]
+        assert rules == [HeldRate(rate) for rate in hsim.scenario.bank_rate_path]
 
     def test_bank_rate_injected(self):
         scenario = HistoricalScenario(
@@ -86,13 +88,15 @@ class TestHistoricalSimulation:
                 scenario.bank_rate_path[i], abs=0.001
             )
 
-    def test_policy_applied(self):
-        policy = Policy("Tighten LTV", start=2, set={"mortgage.max_ltv": 0.75})
-        scenario = replace(_mini_scenario(), policies=[policy])
+    def test_rules_of_the_time_are_applied(self):
+        limit = Timeline(0.90).since(2, 0.75)
+        scenario = replace(
+            _mini_scenario(), rules=lambda _: {"max_loan_to_value": limit}
+        )
         hsim = HistoricalSimulation(scenario, base_config=_mini_config())
         result = hsim.run()
         # After period 2, the max_ltv should have been updated
-        assert hsim._sim.config.mortgage.max_ltv == pytest.approx(0.75)
+        assert {bank.max_ltv for bank in hsim._sim.banks} == {0.75}
         assert len(result.records) == 4
 
     def test_wages_follow_the_scenario(self):
@@ -128,8 +132,8 @@ class TestHistoricalSimulation:
         assert wages[1] == pytest.approx(wages[0] / 2)
 
     def test_housing_rules_reach_the_market(self):
-        policy = Policy(start=1, set={"housing_market.search_share": 0.0})
-        scenario = replace(_mini_scenario(), policies=[policy])
+        nobody = Timeline(0.05).since(1, 0.0)
+        scenario = replace(_mini_scenario(), rules=lambda _: {"buyer_search": nobody})
         result = HistoricalSimulation(scenario, base_config=_mini_config()).run()
         assert sum(result.simulated_transactions[1:]) == 0
 

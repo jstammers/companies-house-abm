@@ -1,76 +1,122 @@
 # Policies
 
-A policy is a change to the settings of a model, from a given period, for a while or
-for good. Every model takes policies in the same form.
+A policy is a rule that differs from the usual one for some time. Two kinds of object
+describe it:
+
+- A **rule** answers one question: how much tax is due, or what the interest rate should be.
+- A **timeline** says when each rule applies.
+
+Neither knows which model uses it.
 
 ```python
 from companies_house_abm.abm import Simulation, load_config
-from companies_house_abm.abm.policy import Policy
+from companies_house_abm.abm.rules import FlatTax
+from companies_house_abm.abm.timeline import Timeline
 
-policies = [
-    Policy(
-        "Stamp duty holiday",
-        start=8,
-        periods=4,
-        set={"housing_market.transaction_cost": 0.02},
-    ),
-    Policy("Income tax up 2 points", start=12, add={"income_tax": 0.02}),
-]
-simulation = Simulation(load_config(), policies)
+holiday = Timeline(FlatTax(0.05)).during(8, 12, FlatTax(0.02))
+rise = Timeline(FlatTax(0.20)).since(12, FlatTax(0.22))
+
+simulation = Simulation(load_config(), stamp_duty=holiday, income_tax=rise)
 simulation.initialize_agents()
 result = simulation.run(periods=40)
 ```
 
-- `set` gives a setting a new value. `add` adds to it.
-- `start` counts periods from the start of the run, beginning at 0. A negative number means
-  the policy was already in force.
-- Without `periods`, the policy stays for good. Otherwise the setting goes back by itself.
-- If several policies set the same thing, the last one in the list wins.
+Pass only the rules that you want to change. The settings give the others. A model refuses a
+rule that it does not have: `UKEconomy(stamp_duty=holiday)` is an error, in the type checker
+as well as at run time.
 
-## Models
+## Timelines
 
-| Model | How to pass policies | One period |
-|---|---|---|
-| Whole economy with housing | `Simulation(config, policies)` | Quarter |
-| Firms by sector | `create_sector_representative_simulation(..., policies=policies)` | Quarter |
-| UK history, 2013 to 2024 | `HistoricalScenario.policies` | Quarter |
-| [Toy UK economy](uk-economy.md) | `UKEconomy(config, policies)` or `policy_effect(config, policies)` | Quarter |
-| [Financial market crash](financial-market-crash.md) | `FinancialSimulation(config, policies)` | Day |
+A timeline can hold anything: a tax, a rule for the interest rate or a number.
 
-[Farmer's models](farmer-models.md) repeat published results and take no policies.
-
-## Names of settings
-
-Use the name in the config, with its section first: `mortgage.max_ltv`. The toy UK economy
-has no sections.
-
-These short names work in both the whole economy and the toy UK economy:
-
-| Short name | In the whole economy |
+| Timeline | Meaning |
 |---|---|
-| `benefit_rate` | `transfers.unemployment_benefit_ratio` |
-| `capital_requirement` | `banks.capital_requirement` |
-| `corporate_tax` | `fiscal_rule.tax_rate_corporate` |
-| `government_share` | `fiscal_rule.spending_gdp_ratio` |
-| `income_tax` | `fiscal_rule.tax_rate_income_base` |
-| `inflation_target` | `taylor_rule.inflation_target` |
-| `max_loan_to_income` | `mortgage.max_dti` |
-| `mortgage_spread` | `mortgage.mortgage_spread` |
+| `Timeline(a)` | Always `a` |
+| `.since(8, b)` | `b` from period 8, for good |
+| `.during(8, 12, b)` | `b` in periods 8 to 11, then `a` again |
+| `.following([b, c, d])` | One value per period from period 0, then `a` |
+| `.delayed(4)` | The same changes, 4 periods later |
 
-## Mistakes
+Periods count from 0. Where changes overlap, the last one added applies.
 
-A model checks its policies before the run. It refuses a setting that does not exist, and
-one that it only reads while setting up. `households.count`, for example, cannot change
-during a run, so a policy on it would do nothing.
+**`Timeline(b)` is not a reform.** It describes an economy that has always had `b`. To see
+what happens when `b` arrives, write `Timeline(a).since(0, b)`.
 
-A policy reaches a model only through its settings. To try something new, add a setting to
-the config and read it where it matters.
+## Rules
+
+| Question | Rules | Method |
+|---|---|---|
+| How much tax is due? | `FlatTax`, `BandedTax` | `due(amount)` |
+| What should the interest rate be? | `TaylorRule`, `HeldRate`, `RaisedRate` | `rate(economy)` |
+| How much can a person borrow? | `IncomeLimit`, `StressTest`, `Strictest` | `multiple(mortgage_rate)` |
+| Which haircuts do lenders ask for? | `RiskBasedHaircuts`, `FixedHaircuts`, `HeldHaircuts` | `haircuts(volatility, current)` |
+
+The first three are in `companies_house_abm.abm.rules`, the last in
+`companies_house_abm.abm.markets.funding`.
+
+To add a rule, write a class with the same method. The models need no change:
+
+```python
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class TaxAbove:
+    """A tax on the part of an amount above a threshold."""
+
+    threshold: float
+    rate: float
+
+    def due(self, amount):
+        return self.rate * (amount - self.threshold) * (amount > self.threshold)
+
+
+Simulation(load_config(), stamp_duty=Timeline(TaxAbove(250_000, 0.05)))
+```
+
+`due` must also work on an array, because the toy UK economy taxes everybody at once.
+Income and profits are per quarter, so divide yearly bands by four.
+
+## What each model accepts
+
+| Name | Holds | [Whole economy](modelling-approach.md) | [Toy UK economy](uk-economy.md) |
+|---|---|:---:|:---:|
+| `income_tax` | Tax | yes | yes |
+| `profits_tax` | Tax | yes | yes |
+| `stamp_duty` | Tax | yes | |
+| `sales_tax` | Share of the price before tax | | yes |
+| `public_spending` | Share of GDP | yes | yes |
+| `extra_transfers` | Share of GDP | | yes |
+| `benefit_rate` | Share of the average wage | yes | yes |
+| `rate_rule` | Rule for the interest rate | yes | yes |
+| `capital_requirement` | Share of a bank's loans | yes | yes |
+| `loan_limit` | Limit on borrowing | yes | yes |
+| `max_loan_to_value` | Share of the price | yes | |
+
+Some things change from outside, without anybody deciding them. They use timelines too:
+
+| Name | Holds | Whole economy | Toy UK economy |
+|---|---|:---:|:---:|
+| `mortgage_rate` | Rate, or `None` for the banks' own | yes | |
+| `pay_growth` | Rise in all pay and rents per quarter | yes | |
+| `buyer_search` | Share of willing buyers who look for a home | yes | |
+| `import_price_rise` | Share | | yes |
+
+- `create_sector_representative_simulation` takes the same rules as `Simulation`.
+- `policy_effect` takes those of the toy UK economy, and compares runs with and without them.
+- `FinancialSimulation`, the [crash model](financial-market-crash.md), takes `haircut_rule`.
+  Its periods are days.
+- `HistoricalScenario.rules` is a function that returns the rules of the time, given the
+  settings of the run.
+- [Farmer's models](farmer-models.md) repeat published results and take no rules.
+
+Two rules do little in the whole economy at present. The capital of its banks is about 100
+times their loans, so no realistic `capital_requirement` limits them. The policy
+rate falls to its floor within three years and stays there, unless `rate_rule` holds it
+elsewhere.
 
 ## In a new model
 
-Subclass `ConfiguredModel` and call `apply_policies()` at the start of `step`. Agents that
-subclass `EconomyAgent` and markets that subclass `BaseMarket` read the settings in force
-from `self.config`. They must not keep a copy, or a policy will not reach them.
-
-List the settings that are only read during set-up in `fixed_settings`. A test in
-`tests/test_policy.py` compares each list with what the model really reads.
+Take a `Timeline` for each rule as a keyword argument. In each period, ask it for the rule
+that applies with `timeline.at(period)`, and give that to whoever uses it. The tax office
+then holds a tax, not a date or a setting.

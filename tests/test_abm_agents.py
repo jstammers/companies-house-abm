@@ -24,6 +24,7 @@ from companies_house_abm.abm.config import (
     TaylorRuleConfig,
     TransfersConfig,
 )
+from companies_house_abm.abm.rules import FlatTax, TaylorRule
 
 
 def _model(**settings: Any) -> ConfiguredModel[ModelConfig]:
@@ -331,7 +332,7 @@ class TestHouseholdHousing:
 
     def test_sets_aside_money_for_tax(self):
         hh = Household(_model(), income=9_000.0, wage=9_000.0, employed=True, mpc=0.99)
-        hh.income_tax_rate, hh.rent = 0.2, 1_000.0
+        hh.income_tax, hh.rent = FlatTax(0.2), 1_000.0
         hh.step()
         assert hh.consumption == pytest.approx(0.99 * (0.8 * 9_000.0 - 3_000.0))
         assert hh.wealth >= 0.2 * 9_000.0
@@ -520,16 +521,17 @@ class TestCentralBank:
         cb = CentralBank(_model())
         assert isinstance(cb.unique_id, int)
         assert cb.policy_rate == 0.02
-        assert cb.inflation_target == 0.02
+        assert cb.rule == cb.config.rate_rule
 
     def test_init_with_config(self):
         cfg = TaylorRuleConfig(inflation_target=0.03)
         cb = CentralBank(_model(taylor_rule=cfg))
-        assert cb.inflation_target == 0.03
+        assert cb.rule.target == 0.03
         assert cb.policy_rate == 0.03
 
     def test_step_inflation_above_target(self):
         cb = CentralBank(_model())
+        cb.rule = TaylorRule()
         cb.update_observations(inflation=0.05, output_gap=0.0)
         cb.step()
         # Rate should rise when inflation exceeds target
@@ -567,7 +569,6 @@ class TestCentralBank:
             "unique_id",
             "agent_type",
             "policy_rate",
-            "inflation_target",
             "current_inflation",
             "output_gap",
             "reserves_supplied",

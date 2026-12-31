@@ -199,6 +199,8 @@ for max_ltv in [0.75, 0.85, 0.95]:
     )
 ```
 
+To change a rule part of the way through a run, see [Policies](policies.md).
+
 ### Web Application
 
 The deprecated FastAPI economy simulator webapp includes housing parameters:
@@ -234,8 +236,8 @@ mortgage rate is otherwise held at 3.5%:
 ### Historical Simulation
 
 `companies_house_abm housing simulate-historical` runs the UK from 2013 to 2024. Pay, rents,
-Bank Rate, mortgage rates and changes in the rules come from the period, as
-[policies](policies.md). Average of 20 runs:
+Bank Rate, mortgage rates and [changes in the rules](policies.md) come from the period.
+Average of 20 runs:
 
 | 2013–2024 | Before the fixes | Now | Actual |
 |---|---:|---:|---:|

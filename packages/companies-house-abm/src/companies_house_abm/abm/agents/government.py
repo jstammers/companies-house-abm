@@ -9,18 +9,23 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from companies_house_abm.abm.base import EconomyAgent
+from companies_house_abm.abm.rules import FlatTax
 
 if TYPE_CHECKING:
     from typing import Any
 
     from companies_house_abm.abm.base import ConfiguredModel
     from companies_house_abm.abm.config import ModelConfig
+    from companies_house_abm.abm.rules import Tax
 
 
 class Government(EconomyAgent):
     """The government agent.
 
     Attributes:
+        income_tax: Tax on the income of households.
+        profits_tax: Tax on the profits of firms.
+        benefit_rate: Unemployment benefit as a share of the average wage.
         tax_revenue: Total tax collected this period.
         expenditure: Government spending this period.
         deficit: Revenue minus expenditure (negative = deficit).
@@ -31,14 +36,18 @@ class Government(EconomyAgent):
 
     def __init__(self, model: ConfiguredModel[ModelConfig]) -> None:
         super().__init__(model)
+        fiscal = self.config.fiscal_rule
+        self.income_tax: Tax = FlatTax(fiscal.tax_rate_income_base)
+        self.profits_tax: Tax = FlatTax(fiscal.tax_rate_corporate)
+        self.benefit_rate = self.config.transfers.unemployment_benefit_ratio
+
         self.tax_revenue: float = 0.0
         self.expenditure: float = 0.0
         self.deficit: float = 0.0
         self.debt: float = 0.0
         self.gdp_estimate: float = 0.0
         self.transfer_spending: float = 0.0
-        self._spending_setting = self.config.fiscal_rule.spending_gdp_ratio
-        self.spending_ratio: float = self._spending_setting
+        self.spending_ratio = self._plan = fiscal.spending_gdp_ratio
 
     # ------------------------------------------------------------------
     # Tax collection
@@ -53,15 +62,9 @@ class Government(EconomyAgent):
         Returns:
             Tax amount collected.
         """
-        rate = self.config.fiscal_rule.tax_rate_corporate
-        tax = max(profits * rate, 0.0)
+        tax = self.profits_tax.due(max(profits, 0.0))
         self.tax_revenue += tax
         return tax
-
-    @property
-    def income_tax_rate(self) -> float:
-        """Share of income that households pay in tax."""
-        return self.config.fiscal_rule.tax_rate_income_base
 
     def collect_income_tax(self, income: float) -> float:
         """Calculate and return income tax due.
@@ -72,7 +75,7 @@ class Government(EconomyAgent):
         Returns:
             Tax amount collected.
         """
-        tax = max(income * self.income_tax_rate, 0.0)
+        tax = self.income_tax.due(max(income, 0.0))
         self.tax_revenue += tax
         return tax
 
@@ -83,6 +86,15 @@ class Government(EconomyAgent):
     # ------------------------------------------------------------------
     # Spending
     # ------------------------------------------------------------------
+
+    def plan_spending(self, share: float) -> None:
+        """Plan to spend *share* of GDP.
+
+        The fiscal rule moves spending away from the plan, to keep the deficit near its
+        target. A new plan moves it by as much as the plan changes.
+        """
+        self.spending_ratio += share - self._plan
+        self._plan = share
 
     def calculate_spending(self) -> float:
         """Determine government spending for the period.
@@ -105,8 +117,7 @@ class Government(EconomyAgent):
         Returns:
             Total transfer amount.
         """
-        replacement = self.config.transfers.unemployment_benefit_ratio
-        total = replacement * average_wage * unemployed_count
+        total = self.benefit_rate * average_wage * unemployed_count
         self.transfer_spending += total
         return total
 
@@ -123,11 +134,7 @@ class Government(EconomyAgent):
         self._apply_fiscal_rule()
 
     def begin_period(self) -> None:
-        """Reset per-period flow variables, and follow changes to planned spending."""
-        setting = self.config.fiscal_rule.spending_gdp_ratio
-        if setting != self._spending_setting:
-            self.spending_ratio += setting - self._spending_setting
-            self._spending_setting = setting
+        """Reset per-period flow variables."""
         self.tax_revenue = 0.0
         self.expenditure = 0.0
         self.transfer_spending = 0.0

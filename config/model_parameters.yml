@@ -177,7 +177,6 @@ behavior:
       mortgage_risk_weight: 0.35  # Basel standardised for UK residential
       foreclosure_threshold: 3  # Months in arrears before foreclosure
       mortgage_spread: 0.015  # Spread over Bank Rate for mortgage pricing
-      rate_override: null  # Mortgage rate to charge instead of Bank Rate plus the spread
 
 # Market mechanisms
 markets:
@@ -192,7 +191,6 @@ markets:
     matching_efficiency: 0.6  # Efficiency of job matching process
     separation_rate: 0.025  # Exogenous job separation rate (≈ 10 % annual at quarterly freq)
     phillips_curve_slope: -0.5  # Wage response to unemployment gap
-    pay_growth: 0.0  # Rise in all pay and rents per quarter, from outside the model
 
   credit:
     rationing: true  # Whether credit rationing can occur
@@ -228,7 +226,6 @@ policy:
       output_gap_coefficient: 0.5  # Response to output gap
       interest_rate_smoothing: 0.8  # Degree of interest rate smoothing
       lower_bound: 0.001  # Effective lower bound (0.1%)
-      rate_override: null  # Policy rate to use instead of the rule
     quantitative_easing:
       active: false
       asset_purchases: 0.0  # As fraction of GDP per period
@@ -367,7 +364,6 @@ financial:
     max_liquidation_rate: 0.25
     margin_call_multiple: 1.15
     procyclical_haircuts: true
-    frozen_haircuts: false  # Keep haircuts at the last level, whatever prices do
   liquidity:
     impact_coefficient: 0.75  # Y in the square-root law (Toth et al. 2011)
     persistent_impact_share: 0.7  # reversed only by slow capital (Duffie 2010)

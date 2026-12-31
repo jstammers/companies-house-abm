@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 from companies_house_abm.abm.base import EconomyAgent
 from companies_house_abm.abm.config import MONTHS_PER_PERIOD
+from companies_house_abm.abm.rules import FlatTax
 
 if TYPE_CHECKING:
     from typing import Any
@@ -17,6 +18,7 @@ if TYPE_CHECKING:
     from companies_house_abm.abm.assets.mortgage import Mortgage
     from companies_house_abm.abm.base import ConfiguredModel
     from companies_house_abm.abm.config import ModelConfig
+    from companies_house_abm.abm.rules import Tax
 
 
 class Household(EconomyAgent):
@@ -64,7 +66,7 @@ class Household(EconomyAgent):
         # Initialised to the agent's starting income as the first expectation.
         self.expected_income: float = income
         #: Share of income to set aside for the tax due at the end of the period
-        self.income_tax_rate: float = 0.0
+        self.income_tax: Tax = FlatTax(0.0)
         # Housing state
         self.tenure: str = "renter"  # "owner_occupier", "renter", "homeless"
         self.property_id: str | None = None
@@ -144,8 +146,8 @@ class Household(EconomyAgent):
         immediately cut spending to zero if it expects to be re-employed soon.
         """
         smoothing = self.config.household_behavior.consumption_smoothing
-        tax = self.income_tax_rate * (self.income + self.housing_payment)
-        expected = (1.0 - self.income_tax_rate) * self.expected_income
+        tax = self.income_tax.due(self.income + self.housing_payment)
+        expected = self.expected_income - self.income_tax.due(self.expected_income)
         # Consumption out of expected income and a fraction of wealth
         c_income = self.mpc * max(expected - self.housing_payment, 0.0)
         c_wealth = (1 - smoothing) * 0.04 * self.wealth  # ~4% of wealth

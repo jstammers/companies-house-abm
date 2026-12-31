@@ -26,6 +26,7 @@ from companies_house_abm.abm.config import (
     ModelConfig,
 )
 from companies_house_abm.abm.markets.base import BaseMarket
+from companies_house_abm.abm.rules import FlatTax, largest_purchase
 
 if TYPE_CHECKING:
     from typing import Any
@@ -37,6 +38,7 @@ if TYPE_CHECKING:
     from companies_house_abm.abm.assets.mortgage import Mortgage
     from companies_house_abm.abm.assets.property import Property
     from companies_house_abm.abm.base import ConfiguredModel
+    from companies_house_abm.abm.rules import Tax
 
 #: Yearly growth in house prices that people expect in the long run
 _LONG_RUN_GROWTH = 0.02
@@ -56,6 +58,11 @@ class HousingMarket(BaseMarket[ModelConfig]):
 
     def __init__(self, model: ConfiguredModel[ModelConfig]) -> None:
         super().__init__(model)
+
+        #: What buyers pay on top of the price: stamp duty and other costs
+        self.stamp_duty: Tax = FlatTax(self.config.housing_market.transaction_cost)
+        #: Part of the households that want to buy which looks for a home in a period
+        self.search_share: float = self.config.housing_market.search_share
 
         # Aggregate state
         self.average_price: float = 285_000.0
@@ -122,8 +129,7 @@ class HousingMarket(BaseMarket[ModelConfig]):
         # Phase 2: Collect buyers.  Few of the households that want to buy look for a
         # home in the same period (moving costs, information, life events).
         willing = [hh for hh in self._households if hh.wants_to_buy and hh.wealth > 0]
-        search_share = self.config.housing_market.search_share
-        looking = self._rng.random(len(willing)) < search_share
+        looking = self._rng.random(len(willing)) < self.search_share
         buyers = [hh for hh, looks in zip(willing, looking, strict=True) if looks]
 
         # Phase 3: Collect listings
@@ -231,9 +237,8 @@ class HousingMarket(BaseMarket[ModelConfig]):
         Savings must cover the transaction costs and the part of the price that
         banks do not lend.
         """
-        costs = self.config.housing_market.transaction_cost
-        from_income = (savings + max_loan) / (1.0 + costs)
-        from_savings = savings / max(1.0 - max_ltv + costs, 1e-9)
+        from_income = largest_purchase(self.stamp_duty, savings + max_loan)
+        from_savings = largest_purchase(self.stamp_duty, savings, 1.0 - max_ltv)
         return min(from_income, from_savings)
 
     def _attempt_transaction(
@@ -244,7 +249,7 @@ class HousingMarket(BaseMarket[ModelConfig]):
     ) -> float | None:
         """Try to complete a purchase.  Returns mortgage amount or None."""
         sale_price = prop.asking_price
-        costs = self.config.housing_market.transaction_cost * sale_price
+        costs = self.stamp_duty.due(sale_price)
         deposit = min(buyer.wealth - costs, sale_price)
         loan_needed = sale_price - deposit
 

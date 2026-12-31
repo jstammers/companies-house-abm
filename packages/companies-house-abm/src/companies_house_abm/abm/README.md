@@ -79,13 +79,14 @@ result = sim.run(periods=50)
 
 ### Policies
 
-A policy changes settings from a given period, for a while or for good:
+A rule says how much tax is due, and a timeline says when it applies:
 
 ```python
-from companies_house_abm.abm.policy import Policy
+from companies_house_abm.abm.rules import FlatTax
+from companies_house_abm.abm.timeline import Timeline
 
-tax_rise = Policy("Tax rise", start=8, periods=4, add={"income_tax": 0.02})
-sim = Simulation(config, [tax_rise])
+rise = Timeline(FlatTax(0.20)).during(8, 12, FlatTax(0.22))
+sim = Simulation(config, income_tax=rise)
 ```
 
 See `docs/policies.md`.
@@ -96,7 +97,8 @@ See `docs/policies.md`.
 abm/
 ├── __init__.py          # Package exports (Simulation, ModelConfig, load_config)
 ├── config.py            # Dataclass configuration and YAML loader
-├── policy.py            # Dated changes to settings, for every model
+├── rules.py             # Taxes, interest rate rules and lending limits
+├── timeline.py          # When a rule applies
 ├── base.py              # Base classes of the Mesa models and agents
 ├── model.py             # Simulation orchestrator
 ├── agents/

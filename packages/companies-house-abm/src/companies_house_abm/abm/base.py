@@ -1,52 +1,23 @@
-"""What the Mesa models have in common: settings, policies and agents that read them."""
+"""What the Mesa models have in common: agents that read settings from their model."""
 
 from __future__ import annotations
-
-from typing import TYPE_CHECKING, ClassVar
 
 from mesa import Agent, Model
 
 from companies_house_abm.abm.config import ModelConfig
-from companies_house_abm.abm.policy import check_policies, settings_in
-
-if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
-
-    from companies_house_abm.abm.policy import Policy
 
 
 class ConfiguredModel[C](Model):
-    """A Mesa model with settings that policies can change during a run.
+    """A Mesa model with settings.
 
-    Agents and markets read ``config`` whenever they need a setting and never keep a
-    copy, so a change reaches all of them. A subclass calls :meth:`apply_policies` at
-    the start of its ``step``.
-
-    Attributes:
-        config: The settings in force.
-        policies: The changes that the run will make to them.
-        fixed_settings: Settings, or whole sections, that are not read during a run.
-        shared_names: Full names of the settings that other models have, too.
+    Agents and markets read ``config`` when they need a setting and do not keep a copy.
+    The settings stay the same during a run. What can change is a rule, which the model
+    hands to the agent or market that uses it.
     """
 
-    fixed_settings: ClassVar[frozenset[str]] = frozenset()
-    shared_names: ClassVar[Mapping[str, str]] = {}
-
-    def __init__(
-        self, config: C, policies: Iterable[Policy] = (), seed: int | None = None
-    ) -> None:
+    def __init__(self, config: C, seed: int | None = None) -> None:
         super().__init__(rng=seed)
-        self.config = self._starting_config = config
-        self.policies = check_policies(
-            policies, config, self.fixed_settings, self.shared_names
-        )
-
-    def apply_policies(self) -> None:
-        """Update the settings for the period that is starting."""
-        if self.policies:
-            self.config = settings_in(
-                self._starting_config, self.policies, self.steps - 1
-            )
+        self.config = config
 
 
 class EconomyAgent(Agent[ConfiguredModel[ModelConfig]]):
@@ -54,5 +25,5 @@ class EconomyAgent(Agent[ConfiguredModel[ModelConfig]]):
 
     @property
     def config(self) -> ModelConfig:
-        """The settings in force."""
+        """The settings of the model."""
         return self.model.config

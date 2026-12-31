@@ -7,10 +7,12 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from companies_house_abm.abm.policy import Policy
+from companies_house_abm.abm.rules import FlatTax, RaisedRate
+from companies_house_abm.abm.timeline import Timeline
 from companies_house_abm.abm.uk_economy import (
     UKEconomy,
     UKEconomyConfig,
+    UKEconomyRules,
     simulate,
 )
 from companies_house_abm.calibration import uk_economy as calibration
@@ -71,40 +73,70 @@ class TestStartingPoint:
             UKEconomy(replace(SMALL, public_debt=0.0, bank_equity=5.0))
 
 
+RATE: UKEconomyRules = {
+    "rate_rule": Timeline(SMALL.rate_rule).during(
+        0, 1, RaisedRate(SMALL.rate_rule, 0.01)
+    )
+}
+SPENDING: UKEconomyRules = {
+    "public_spending": Timeline(SMALL.government_share).since(
+        0, SMALL.government_share + 0.01
+    )
+}
+SALES_TAX: UKEconomyRules = {
+    "sales_tax": Timeline(SMALL.product_tax).since(0, SMALL.product_tax - 0.02)
+}
+INCOME_TAX: UKEconomyRules = {
+    "income_tax": Timeline(FlatTax(SMALL.income_tax)).since(
+        0, FlatTax(SMALL.income_tax + 0.02)
+    )
+}
+IMPORTS: UKEconomyRules = {"import_price_rise": Timeline(0.0).since(0, 0.2)}
+CAPITAL: UKEconomyRules = {
+    "capital_requirement": Timeline(SMALL.capital_requirement).since(
+        0, SMALL.capital_requirement + 0.04
+    )
+}
+
+
 class TestPolicy:
     def test_runs_are_identical_until_the_policy_starts(self) -> None:
-        policy = Policy(start=6, add={"government_share": 0.02})
+        share = SMALL.government_share
+        spending = Timeline(share).since(6, share + 0.02)
         without = simulate(SMALL, quarters=12, seed=3)
-        treated = simulate(SMALL, quarters=12, policies=[policy], seed=3)
+        treated = simulate(SMALL, quarters=12, seed=3, public_spending=spending)
         for name, series in without.items():
             np.testing.assert_array_equal(series[:6], treated[name][:6])
         assert treated["gdp_real"][6:].mean() > without["gdp_real"][6:].mean()
 
     @pytest.mark.parametrize(
-        ("policy", "series", "sign"),
+        ("rules", "series", "sign"),
         [
-            (Policy(periods=1, add={"rate_shock": 0.01}), "gdp_real", -1),
-            (Policy(periods=1, add={"rate_shock": 0.01}), "unemployment", 1),
-            (Policy(add={"government_share": 0.01}), "gdp_real", 1),
-            (Policy(add={"government_share": 0.01}), "cpi", 1),
-            (Policy(add={"product_tax": -0.02}), "consumption_real", 1),
-            (Policy(add={"income_tax": 0.02}), "consumption_real", -1),
-            (Policy(set={"import_price_rise": 0.2}), "gdp_real", -1),
-            (Policy(set={"import_price_rise": 0.2}), "cpi", 1),
-            (Policy(add={"capital_requirement": 0.04}), "gdp_real", -1),
+            (RATE, "gdp_real", -1),
+            (RATE, "unemployment", 1),
+            (SPENDING, "gdp_real", 1),
+            (SPENDING, "cpi", 1),
+            (SALES_TAX, "consumption_real", 1),
+            (INCOME_TAX, "consumption_real", -1),
+            (IMPORTS, "gdp_real", -1),
+            (IMPORTS, "cpi", 1),
+            (CAPITAL, "gdp_real", -1),
         ],
     )
     def test_direction_in_the_second_year(
-        self, policy: Policy, series: str, sign: int
+        self, rules: UKEconomyRules, series: str, sign: int
     ) -> None:
-        result = policy_effect(SMALL, [policy], seeds=range(12), quarters=8)
+        result = policy_effect(SMALL, seeds=range(12), quarters=8, **rules)
         effect, error = result.year(series, 2)
         assert sign * effect > 2 * error
 
+    def test_a_rule_that_never_changes_has_no_effect_to_measure(self) -> None:
+        with pytest.raises(ValueError, match="income_tax never changes"):
+            policy_effect(SMALL, seeds=range(2), income_tax=Timeline(FlatTax(0.4)))
+
     def test_capital_rules_work_through_lending(self) -> None:
-        policy = Policy(add={"capital_requirement": 0.04})
         without = simulate(SMALL, quarters=4, seed=1)
-        treated = simulate(SMALL, quarters=4, policies=[policy], seed=1)
+        treated = simulate(SMALL, quarters=4, seed=1, **CAPITAL)
         assert np.all(treated["credit"] < without["credit"] - 0.05)
         assert treated["investment_real"].mean() < without["investment_real"].mean()
 

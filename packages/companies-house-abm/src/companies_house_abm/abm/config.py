@@ -9,6 +9,16 @@ from typing import Any
 
 import yaml
 
+from companies_house_abm.abm.rules import (
+    HeldRate,
+    IncomeLimit,
+    LoanLimit,
+    RateRule,
+    StressTest,
+    Strictest,
+    TaylorRule,
+)
+
 # The repository root. An installed wheel has no such folder, so load_config()
 # then falls back to the dataclass defaults, which tests keep equal to the file.
 _DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[5] / "config"
@@ -150,7 +160,6 @@ class TaylorRuleConfig:
     interest_rate_smoothing: float = 0.8
     lower_bound: float = 0.001
     upper_bound: float = 0.15
-    rate_override: float | None = None  # policy rate to set instead of the rule's
 
 
 @dataclass(frozen=True)
@@ -192,7 +201,6 @@ class LaborMarketConfig:
     matching_efficiency: float = 0.6
     separation_rate: float = 0.025  # ≈ 10 % annual at quarterly frequency
     phillips_curve_slope: float = -0.5
-    pay_growth: float = 0.0  # rise in all pay and rents from outside the model
 
 
 @dataclass(frozen=True)
@@ -270,7 +278,6 @@ class MortgageConfig:
     mortgage_risk_weight: float = 0.35
     foreclosure_threshold: int = 3
     mortgage_spread: float = 0.015
-    rate_override: float | None = None  # mortgage rate, whatever the policy rate
 
 
 @dataclass(frozen=True)
@@ -314,7 +321,6 @@ class MarginConfig:
     max_liquidation_rate: float = 0.25  # of position per day
     margin_call_multiple: float = 1.15  # slack above target before a call
     procyclical_haircuts: bool = True
-    frozen_haircuts: bool = False  # lenders keep haircuts as they are
 
 
 @dataclass(frozen=True)
@@ -377,19 +383,32 @@ class ModelConfig:
         default_factory=FinancialMarketConfig
     )
 
+    @property
+    def rate_rule(self) -> RateRule:
+        """How the central bank sets its rate."""
+        taylor = self.taylor_rule
+        if not taylor.active:
+            return HeldRate(taylor.inflation_target)
+        return TaylorRule(
+            target=taylor.inflation_target,
+            on_inflation=taylor.inflation_coefficient,
+            on_slack=taylor.output_gap_coefficient,
+            smoothing=taylor.interest_rate_smoothing,
+            floor=taylor.lower_bound,
+            ceiling=taylor.upper_bound,
+            # The price index follows the prices of single firms, so a leap in it says
+            # little about the economy
+            noisy_prices=True,
+        )
 
-#: Names in :class:`ModelConfig` of the settings that the toy UK economy has, too. A
-#: policy can use the short names in both models.
-SHARED_NAMES = {
-    "benefit_rate": "transfers.unemployment_benefit_ratio",
-    "capital_requirement": "banks.capital_requirement",
-    "corporate_tax": "fiscal_rule.tax_rate_corporate",
-    "government_share": "fiscal_rule.spending_gdp_ratio",
-    "income_tax": "fiscal_rule.tax_rate_income_base",
-    "inflation_target": "taylor_rule.inflation_target",
-    "max_loan_to_income": "mortgage.max_dti",
-    "mortgage_spread": "mortgage.mortgage_spread",
-}
+    @property
+    def loan_limit(self) -> LoanLimit:
+        """How much people can borrow to buy a home."""
+        mortgage = self.mortgage
+        test = StressTest(
+            margin=mortgage.stress_test_buffer, months=mortgage.default_term_months
+        )
+        return Strictest((IncomeLimit(mortgage.max_dti), test))
 
 
 def _extract(raw: dict[str, Any], section: str, *keys: str) -> dict[str, Any]:

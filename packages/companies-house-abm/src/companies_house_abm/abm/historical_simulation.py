@@ -2,8 +2,7 @@
 
 The :class:`HistoricalSimulation` runs the core :class:`Simulation` with the inputs
 of a :class:`~companies_house_abm.abm.scenarios.HistoricalScenario`: Bank Rate,
-mortgage rates, growth in pay, and the rules and taxes of the time.  All of them are
-:class:`~companies_house_abm.abm.policy.Policy` objects.
+mortgage rates, growth in pay, and the rules and taxes of the time.
 
 Usage::
 
@@ -27,9 +26,11 @@ from companies_house_abm.abm.config import (
     load_config,
 )
 from companies_house_abm.abm.model import PeriodRecord, Simulation
-from companies_house_abm.abm.policy import follow
+from companies_house_abm.abm.rules import HeldRate
+from companies_house_abm.abm.timeline import Timeline
 
 if TYPE_CHECKING:
+    from companies_house_abm.abm.model import EconomyRules
     from companies_house_abm.abm.scenarios import HistoricalScenario
 
 
@@ -154,9 +155,9 @@ class HistoricalSimulation:
 
     1. Configures the :class:`Simulation` with initial conditions matching
        the scenario's start quarter.
-    2. Disables the Taylor rule so the Bank Rate is set exogenously.
-    3. Turns the paths of Bank Rate, the mortgage rate and pay into policies, next to
-       the ones for the rules and taxes of the time.
+    2. Gives it the Bank Rate, mortgage rates and pay growth of the time instead of
+       those the model would work out.
+    3. Gives it the taxes and lending rules of the time.
 
     Args:
         scenario: The historical scenario to run.
@@ -170,14 +171,15 @@ class HistoricalSimulation:
         base_config: ModelConfig | None = None,
     ) -> None:
         self.scenario = scenario
-        policies = [
-            *scenario.policies,
-            *follow("taylor_rule.rate_override", scenario.bank_rate_path),
-            *follow("mortgage.rate_override", scenario.mortgage_rate_path),
-            *follow("labor_market.pay_growth", scenario.income_growth_path),
-        ]
         config = self._calibrate_initial_conditions(base_config or load_config())
-        self._sim = Simulation(config, policies)
+        bank_rate = [HeldRate(rate) for rate in scenario.bank_rate_path]
+        rules: EconomyRules = {
+            **scenario.rules(config),
+            "rate_rule": Timeline(config.rate_rule).following(bank_rate),
+            "mortgage_rate": Timeline(None).following(scenario.mortgage_rate_path),
+            "pay_growth": Timeline(0.0).following(scenario.income_growth_path),
+        }
+        self._sim = Simulation(config, **rules)
         self._sim.initialize_agents()
 
     def _calibrate_initial_conditions(self, cfg: ModelConfig) -> ModelConfig:
@@ -191,9 +193,6 @@ class HistoricalSimulation:
             income_mean=cfg.households.income_mean * scenario.initial_pay_level,
             income_std=cfg.households.income_std * scenario.initial_pay_level,
         )
-
-        # Disable Taylor rule — Bank Rate will be set exogenously
-        taylor = replace(cfg.taylor_rule, active=False)
 
         # Set initial mortgage spread to match the first-period mortgage rate.
         # At t=0, risk_premium ~ 0, so spread ~ mortgage_rate - bank_rate.
@@ -210,7 +209,6 @@ class HistoricalSimulation:
             cfg,
             properties=props,
             households=households,
-            taylor_rule=taylor,
             mortgage=mortgage,
         )
 

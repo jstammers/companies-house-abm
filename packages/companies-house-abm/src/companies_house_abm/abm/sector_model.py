@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import dataclasses
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Unpack
 
 import numpy as np
 
@@ -33,10 +33,9 @@ from companies_house_abm.abm.config import load_config
 from companies_house_abm.abm.model import Simulation
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
     from pathlib import Path
 
-    from companies_house_abm.abm.policy import Policy
+    from companies_house_abm.abm.model import EconomyRules
 
 # ---------------------------------------------------------------------------
 # UK macroeconomic calibration constants (ONS, 2023)
@@ -234,7 +233,7 @@ def create_sector_representative_simulation(
     n_banks: int = 5,
     seed: int = 42,
     periods: int = 80,
-    policies: Iterable[Policy] = (),
+    **rules: Unpack[EconomyRules],
 ) -> Simulation:
     """Create a simulation with one representative firm per sector.
 
@@ -252,7 +251,7 @@ def create_sector_representative_simulation(
         n_banks: Number of bank agents.
         seed: Random seed.
         periods: Number of periods in the simulation.
-        policies: Changes to the settings during the run.
+        **rules: Rules and conditions that differ from the settings.
 
     Returns:
         A :class:`~companies_house_abm.abm.model.Simulation` with 13 sector
@@ -295,7 +294,7 @@ def create_sector_representative_simulation(
         ),
     )
 
-    sim = Simulation(cfg, policies)
+    sim = Simulation(cfg, **rules)
     rng = np.random.default_rng(seed)
 
     # ── Create one representative firm per sector ──────────────────────────

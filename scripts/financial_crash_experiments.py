@@ -49,7 +49,11 @@ from companies_house_abm.abm.config import (  # noqa: E402
     RiskyAssetConfig,
 )
 from companies_house_abm.abm.financial_model import FinancialSimulation  # noqa: E402
-from companies_house_abm.abm.policy import Policy  # noqa: E402
+from companies_house_abm.abm.markets.funding import (  # noqa: E402
+    HeldHaircuts,
+    usual_haircuts,
+)
+from companies_house_abm.abm.timeline import Timeline  # noqa: E402
 from companies_house_abm.reporting.financial_metrics import (  # noqa: E402
     procyclicality,
     stylised_facts_report,
@@ -125,8 +129,11 @@ def run_shock(name: str, leverage: float, seed: int, frozen_haircuts: bool) -> d
     cfg = FinancialMarketConfig(
         seed=seed, investors=InvestorConfig(target_leverage_mean=leverage)
     )
-    freeze = Policy(start=SHOCK_DAY, set={"margin.frozen_haircuts": True})
-    sim = FinancialSimulation.from_config(cfg, [freeze] if frozen_haircuts else [])
+    usual = Timeline(usual_haircuts(cfg.margin))
+    held = usual.since(SHOCK_DAY, HeldHaircuts())
+    sim = FinancialSimulation.from_config(
+        cfg, haircut_rule=held if frozen_haircuts else usual
+    )
     shocked = [
         i
         for i, asset in enumerate(sim.assets)

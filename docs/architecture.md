@@ -24,9 +24,10 @@ tree.
    Model of the UK economy calibrated from Companies House data. Depends on
    `uk-data`, which only the `calibration/` layer imports. Contains the ABM
    agents/markets/simulation, a `calibration/` layer (data→`ModelConfig`, firm
-   profiling, input-output, parameter sweeps), a `reporting/` layer (simulation
-   evaluation), and a FastAPI economy simulator webapp. Raw data retrieval lives
-   in `uk-data`, not here; `tests/test_layering.py` enforces this.
+   profiling, input-output, parameter sweeps) and a `reporting/` layer (simulation
+   evaluation). Raw data retrieval lives in `uk-data`, not here;
+   `tests/test_layering.py` enforces this. The economy simulator is a notebook,
+   `notebooks/simulator.py`.
 
 4. **`companies-house-abm-rust`** (`packages/rust-abm/`) — Optional Rust
    extension built with maturin. Outputs `companies_house_abm._rust_abm`. Not a
@@ -78,7 +79,7 @@ packages/
 │   ├── pyproject.toml                # Package config (hatchling)
 │   └── src/companies_house_abm/
 │       ├── __init__.py               # Package version
-│       ├── cli.py                    # ABM CLI: calibrate, profile-firms, run/evaluate simulations, serve
+│       ├── cli.py                    # ABM CLI: calibrate, profile-firms, run/evaluate simulations
 │       ├── calibration/             # Data → ModelConfig (retrieval lives in uk-data)
 │       │   ├── from_data.py          # Translate fetched ONS/BoE/HMRC data into ModelConfig
 │       │   ├── firms.py              # Company accounts → sectors, sizes and cash of firms
@@ -92,10 +93,6 @@ packages/
 │       │   ├── policy.py             # Effect of a policy, in any model
 │       │   ├── runs.py               # Run any model with many seeds (docs/running-models.md)
 │       │   └── stylised_facts.py     # The same business-cycle facts for data and model
-│       ├── webapp/                   # FastAPI economy simulator
-│       │   ├── app.py                # REST API + static file serving
-│       │   ├── models.py             # Pydantic request/response models
-│       │   └── static/               # Frontend assets (index.html, app.js, styles.css)
 │       └── abm/                      # Agent-based model
 │           ├── config.py             # Frozen dataclass configuration + YAML loader
 │           ├── rules.py              # Taxes, interest rate rules, lending limits (docs/policies.md)
@@ -114,7 +111,7 @@ packages/
 tests/                                # Pytest test suite (all packages tested together)
 config/model_parameters.yml           # ABM model parameters (200+)
 docs/                                 # MkDocs documentation
-notebooks/                            # Marimo interactive notebooks
+notebooks/                            # Marimo notebooks; simulator.py runs the models in the browser
 scripts/
 ├── build_rust_abm.sh                 # Build & install Rust extension
 └── run_benchmark.py                  # Python vs Rust benchmark
@@ -234,7 +231,7 @@ Optional: `lxml` (xbrl), `kreuzberg` (pdf), `numpy`+`scipy`
 ### companies_house_abm (ABM package)
 
 Depends on `uk-data` (used by `calibration/` only), plus: mesa, networkx,
-numpy, scipy, matplotlib, pyyaml, marimo, fastapi, uvicorn, pydantic.
+numpy, scipy, matplotlib, pyyaml, marimo.
 
 ### Dev
 

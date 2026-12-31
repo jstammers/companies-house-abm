@@ -16,11 +16,12 @@ packages under `packages/`:
 2. **`uk-data`** — Unified UK data-loading layer (adapters, workflows,
    transformers, typed models, storage, `UKDataClient`). The single home for
    external data retrieval.
-3. **`companies_house_abm`** — Agent-Based Model of the UK economy. Four
+3. **`companies_house_abm`** — Agent-Based Model of the UK economy. Three
    concerns, one subpackage each: `abm/` (modeling), `calibration/`
-   (data→`ModelConfig`, firm profiling, sweeps), `reporting/` (simulation
-   evaluation), and `webapp/` (FastAPI). Depends on `uk-data`,
-   which only `calibration/` imports (enforced by `tests/test_layering.py`).
+   (data→`ModelConfig`, firm profiling, sweeps) and `reporting/` (simulation
+   evaluation). Depends on `uk-data`, which only `calibration/` imports
+   (enforced by `tests/test_layering.py`). `notebooks/simulator.py` runs the
+   models in the browser.
 4. **`companies-house-abm-rust`** (`packages/rust-abm/`) — Optional maturin Rust
    extension; not a uv member, built via `make build-rust`.
 

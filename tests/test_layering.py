@@ -1,9 +1,9 @@
 """Keep data sources separate from the model library.
 
 Data flows one way: ``uk_data`` and ``companies_house`` fetch it,
-``companies_house_abm.calibration`` turns it into model inputs, and the model,
-reporting and web app only see those inputs. Imports are read from the source,
-so ones made inside functions count too.
+``companies_house_abm.calibration`` turns it into model inputs, and the model
+and reporting only see those inputs. Imports are read from the source, so ones
+made inside functions count too.
 """
 
 from __future__ import annotations
@@ -47,13 +47,13 @@ def _violations(root: Path, forbidden: tuple[str, ...]) -> list[str]:
     ]
 
 
-@pytest.mark.parametrize("layer", ["abm", "reporting", "webapp", "cli.py"])
+@pytest.mark.parametrize("layer", ["abm", "reporting", "cli.py"])
 def test_only_calibration_imports_data_sources(layer):
     assert _violations(ABM / layer, DATA_SOURCES) == []
 
 
 def test_model_does_not_depend_on_the_layers_above_it():
-    above = ("calibration", "reporting", "webapp", "cli")
+    above = ("calibration", "reporting", "cli")
     forbidden = tuple(f"companies_house_abm.{layer}" for layer in above)
     assert _violations(ABM / "abm", forbidden) == []
 

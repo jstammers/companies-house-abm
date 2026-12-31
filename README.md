@@ -22,7 +22,7 @@ Agent-Based Modelling using Companies House Account Data
 - LLM-powered PDF extraction via litellm (Anthropic, OpenAI, Ollama, etc.)
 - Agent-based model (ABM) simulating UK macroeconomic dynamics
 - Public data fetcher for ONS, Bank of England, and HMRC calibration data
-- Interactive economy simulator web application
+- Economy simulator in the browser, as a Marimo notebook
 - Comprehensive documentation with MkDocs — [View Docs](https://jstammers.github.io/companies-house-abm/)
 
 ## Packages
@@ -47,7 +47,7 @@ Or using uv (recommended):
 uv add companies_house_abm
 ```
 
-To install with ABM and web application support:
+To work on the repository itself:
 
 ```bash
 uv sync --all-groups
@@ -92,16 +92,15 @@ ukd fetch-data --source ons --source boe
 ```bash
 # Write a model config calibrated to current UK data
 companies_house_abm calibrate --output ./calibrated.yml
-
-# Launch the deprecated FastAPI economy simulator web application
-companies_house_abm serve
-
-# Launch with custom host and port
-companies_house_abm serve --host 0.0.0.0 --port 8080
 ```
 
-The `serve` command remains available as a legacy interface, but it is now
-deprecated while the project transitions toward Mesa-native simulation tooling.
+### Economy simulator
+
+Change a policy or a setting in the browser, and see what it does to the economy:
+
+```bash
+uv run marimo run notebooks/simulator.py
+```
 
 ### ABM Usage
 

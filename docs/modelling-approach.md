@@ -166,10 +166,12 @@ Marimo notebooks in `notebooks/` allow interactive parameter exploration:
 
 | Notebook | Description |
 |----------|-------------|
+| `simulator.py` | [What a policy or setting does](running-models.md#in-the-browser) to a whole economy |
 | `firm_agent.py` | Single-firm dynamics and parameter sensitivity |
 | `household_agent.py` | Consumption function and wealth distribution |
 | `bank_agent.py` | Lending decisions and NPL impact |
 | `policy_agents.py` | Taylor rule response and fiscal dynamics |
 | `ecosystem.py` | Full multi-agent simulation |
 
-Run any notebook with `uv run marimo edit notebooks/<name>.py`.
+Run any notebook with `uv run marimo edit notebooks/<name>.py`, or with `marimo run` to hide
+the code.

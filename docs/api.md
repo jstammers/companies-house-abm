@@ -233,15 +233,3 @@ Company-level financial reporting lives in `companies_house.analysis`.
     options:
       show_root_heading: true
       show_source: true
-
-## Web Application
-
-::: companies_house_abm.webapp.app
-    options:
-      show_root_heading: true
-      show_source: true
-
-::: companies_house_abm.webapp.models
-    options:
-      show_root_heading: true
-      show_source: true

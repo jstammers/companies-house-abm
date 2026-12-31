@@ -17,6 +17,8 @@ from unittest.mock import patch
 
 import matplotlib
 import matplotlib.pyplot as plt
+import numpy as np
+import pytest
 
 from companies_house_abm.abm.config import (
     HouseholdConfig,
@@ -28,8 +30,18 @@ from companies_house_abm.abm.config import (
 from companies_house_abm.abm.historical_simulation import HistoricalSimulation
 from companies_house_abm.abm.scenarios import HistoricalScenario, usual_rules
 from companies_house_abm.calibration.scenarios import build_uk_2013_2024
+from companies_house_abm.reporting import Estimate
 
 NOTEBOOKS_DIR = Path(__file__).parent.parent / "notebooks"
+
+
+def _marimo_check(notebook: str) -> None:
+    """Fail if Marimo finds anything wrong with the structure of a notebook."""
+    command = [sys.executable, "-m", "marimo", "check", "--strict"]
+    result = subprocess.run(
+        [*command, str(NOTEBOOKS_DIR / notebook)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 class TestHistoricalSimulationNotebook:
@@ -157,16 +169,178 @@ class TestRegionalInvestmentNotebook:
     """Check regional_investment.py without running its downloads or sampling."""
 
     def test_notebook_passes_marimo_check(self):
-        result = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "marimo",
-                "check",
-                "--strict",
-                str(NOTEBOOKS_DIR / "regional_investment.py"),
-            ],
-            capture_output=True,
-            text=True,
+        _marimo_check("regional_investment.py")
+
+
+@pytest.fixture(scope="module")
+def simulator():
+    """The simulator as a module, for the functions in it."""
+    path = NOTEBOOKS_DIR / "simulator.py"
+    spec = importlib.util.spec_from_file_location("_simulator_nb", path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # its dataclasses look themselves up here
+    spec.loader.exec_module(module)
+    yield module
+    del sys.modules[spec.name]
+
+
+@pytest.fixture(scope="module")
+def opened(simulator):
+    """What the simulator holds when somebody opens it."""
+    _, held = simulator.app.run(defs={"pool": None})
+    return held
+
+
+@pytest.fixture
+def run(simulator, opened):
+    """Run the simulator for some choices, in this process."""
+
+    def _run(model, policies=None, changed=None, usual=None, quarters=8, seeds=2):
+        choices = {
+            "economy": opened["MODELS"][model],
+            "policies": policies or {},
+            "changed_settings": changed or {},
+            "usual_settings": usual or {},
+            "quarters": quarters,
+            "seeds": range(seeds),
+        }
+        _, held = simulator.app.run(defs={"pool": None, **choices})
+        return held
+
+    return _run
+
+
+MODELS = ("Toy UK economy", "Whole economy", "One firm per sector")
+
+
+class TestSimulatorNotebook:
+    """Check simulator.py with every model, policy and kind of setting."""
+
+    def test_notebook_passes_marimo_check(self):
+        _marimo_check("simulator.py")
+
+    def test_every_model_is_tested(self, opened):
+        assert tuple(opened["MODELS"]) == MODELS
+
+    def test_opens_with_the_effect_of_a_tax_rise(self, opened):
+        assert opened["policies"] == {"income_tax": (32, 1, 24)}
+        gdp = opened["effect"].percent("GDP").over(4, 8)
+        assert gdp.mean + 2 * gdp.error < 0
+
+    @pytest.mark.parametrize("model", MODELS)
+    def test_every_rule_of_a_model_is_offered(self, simulator, opened, model):
+        economy = opened["MODELS"][model]
+        rules = simulator.usual_rules(economy.start(economy.settings))
+        # The banks set the mortgage rate, so it has no usual number to start from
+        assert set(rules) - set(opened["LEVERS"]) <= {"mortgage_rate"}
+
+    @pytest.mark.parametrize("model", MODELS)
+    def test_a_rule_says_what_its_number_says(self, simulator, opened, model):
+        economy = opened["MODELS"][model]
+        rules = simulator.usual_rules(economy.start(economy.settings))
+        for name in rules.keys() & opened["LEVERS"].keys() - {"rate_rule"}:
+            lever = opened["LEVERS"][name]
+            number = lever.read(rules[name]) + lever.step
+            rule = lever.write(rules[name], number)
+            assert lever.read(rule) == pytest.approx(number), name
+
+    @pytest.mark.parametrize("model", MODELS)
+    def test_all_policies_at_once(self, simulator, opened, run, model):
+        economy = opened["MODELS"][model]
+        rules = simulator.usual_rules(economy.start(economy.settings))
+        policies = {
+            name: (lever.read(rules[name]) + lever.step, 3, 6)
+            for name, lever in opened["LEVERS"].items()
+            if name in rules
+        }
+        effect = run(model, policies)["effect"]
+        assert set(effect.usual.results) == set(economy.measures)
+        gdp = effect.percent("GDP").by_seed
+        assert (gdp[:, :2] == 0).all()  # nothing happens before the third quarter
+        assert (gdp[:, 2:] != 0).any()
+
+    def test_a_setting_can_differ_in_one_version_or_in_both(self, run):
+        changed = {"reprice_probability": 0.9}
+        one = run("Toy UK economy", changed=changed)["effect"]
+        assert (one.difference("Inflation").by_seed != 0).any()
+        assert run("Toy UK economy", changed=changed, usual=changed)["effect"] is None
+
+        policy = {"public_spending": (22.0, 1, 8)}
+        both = run("Toy UK economy", policy, changed, changed)["effect"]
+        same = one.changed.results["Inflation"]
+        np.testing.assert_array_equal(both.usual.results["Inflation"], same)
+
+    @pytest.mark.parametrize(
+        ("view", "unit"), [("Difference", "points"), ("Both versions", "%")]
+    )
+    def test_both_views_draw_every_measure(self, simulator, opened, view, unit):
+        names = ("economy", "policies", "changed_settings", "usual_settings")
+        choices = {name: opened[name] for name in names}
+        shown = simulator.mo.ui.radio(["Difference", "Both versions"], value=view)
+        _, held = simulator.app.run(
+            defs={
+                **choices,
+                "pool": None,
+                "quarters": 24,
+                "seeds": range(2),
+                "view": shown,
+            }
         )
-        assert result.returncode == 0, result.stdout + result.stderr
+        charts = [ax for ax in held["figure"].axes if ax.get_visible()]
+        measures = opened["economy"].measures
+        assert [ax.get_title("left") for ax in charts] == list(measures)
+        assert charts[list(measures).index("Unemployment")].texts[0].get_text() == unit
+
+    def test_without_a_change_it_shows_the_economy(self, run):
+        held = run("Whole economy")
+        assert held["effect"] is None
+        assert held["usual_runs"]["GDP"].mean.shape == (8,)
+
+    def test_the_deficit_adds_to_the_debt(self, run):
+        """The whole economy records income less spending. The notebook turns it."""
+        for model in MODELS[:2]:
+            runs = run(model, quarters=12)["usual_runs"]
+            assert runs["Government deficit"].over(4, 12).mean > 0
+
+    def test_a_number_that_the_model_refuses_is_explained(self, simulator, opened):
+        outputs, _ = simulator.app.run(
+            defs={
+                "pool": None,
+                "economy": opened["MODELS"]["Toy UK economy"],
+                "policies": {},
+                "changed_settings": {"unemployment": 0.9},
+                "usual_settings": {},
+                "quarters": 8,
+                "seeds": range(2),
+            }
+        )
+        shown = " ".join(output.text for output in outputs if hasattr(output, "text"))
+        assert "unemployment must be a fraction" in shown
+
+    def test_settings_come_from_the_model(self, simulator):
+        config = ModelConfig()
+        found = simulator.numbers(config)
+        assert found["banks.capital_requirement"] == config.banks.capital_requirement
+        assert found["taylor_rule.active"] is True
+        assert "firms.sectors" not in found
+
+        other = {"banks.capital_requirement": 0.2, "banks.count": 3}
+        changed = simulator.with_numbers(config, other)
+        assert simulator.numbers(changed) == found | other
+        assert simulator.with_numbers(config, {}) == config
+
+    @pytest.mark.parametrize(
+        ("number", "text"),
+        [(0.25, "0.25"), (9065, "9065"), (15_234, "15.23k"), (9.24e11, "924bn")],
+    )
+    def test_short_numbers(self, simulator, number, text):
+        assert simulator.short(number) == text
+
+    def test_a_change_from_zero_has_no_percentage(self, simulator):
+        nothing = Estimate(np.array([np.nan, np.nan]))
+        assert simulator.with_margin(nothing) == "n/a"
+        assert simulator.with_margin(Estimate(np.array([1.0, 2.0])), "+") == (
+            "+1.50 ± 1.00"
+        )

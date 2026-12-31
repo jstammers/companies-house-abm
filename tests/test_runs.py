@@ -145,6 +145,12 @@ class TestEstimate:
 
 
 class TestComparison:
+    def test_difference_is_in_the_unit_of_the_result(self) -> None:
+        usual = Runs((1, 2), {"failures": np.array([0, 4])})
+        changed = Runs((1, 2), {"failures": np.array([3, 5])})
+        difference = Comparison(usual, changed).difference("failures")
+        assert difference.by_seed.tolist() == [3, 1]
+
     def test_percent_and_points(self) -> None:
         usual = Runs((1, 2), {"rate": np.array([0.10, 0.20])})
         changed = Runs((1, 2), {"rate": np.array([0.11, 0.25])})

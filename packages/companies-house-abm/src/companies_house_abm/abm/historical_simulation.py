@@ -6,7 +6,7 @@ growth, regulatory events) period-by-period from a
 :class:`~companies_house_abm.abm.scenarios.HistoricalScenario`.
 
 The core ``Simulation.step()`` is **not modified** — all injection happens
-between steps by manipulating agent and market state directly.
+before each step by setting the state that the step reads.
 
 Usage::
 
@@ -236,30 +236,25 @@ class HistoricalSimulation:
             # 2. Apply regulatory events for this period
             self._apply_regulatory_events(t)
 
-            # 3. Apply income growth to household incomes
+            # 3. Raise wages in line with earnings. Income is worked out from
+            # them in the step, so changing income itself would have no effect.
             if t < len(scenario.income_growth_path):
-                growth = scenario.income_growth_path[t]
-                if growth != 0:
-                    for hh in sim.households:
-                        hh.income *= 1.0 + growth
+                growth = 1.0 + scenario.income_growth_path[t]
+                for hh in sim.households:
+                    hh.wage *= growth
+                for firm in sim.firms:
+                    firm.wage_rate *= growth
+                    firm.wage_bill *= growth
 
-            # 4. Override mortgage rate on banks if we have historical data
-            # (do this after step so that set_mortgage_rate in step() doesn't
-            #  overwrite, but actually we need to do it after the bank rate
-            #  propagation in step()... so we'll let step() handle bank rate
-            #  propagation and then correct the mortgage rate afterward)
+            # 4. Charge the mortgage rate of the time, instead of the one that
+            # banks would work out from Bank Rate during the step
+            if t < len(scenario.mortgage_rate_path):
+                for bank in sim.banks:
+                    bank.observed_mortgage_rate = scenario.mortgage_rate_path[t]
 
             # 5. Run the simulation step
             sim.step()
             record = sim.latest_record
-
-            # 6. Post-step mortgage rate correction: if the scenario provides
-            # a historical mortgage rate, override what the banks computed
-            # so that next period's affordability checks use the right rate.
-            if t < len(scenario.mortgage_rate_path):
-                target_rate = scenario.mortgage_rate_path[t]
-                for bank in sim.banks:
-                    bank.mortgage_rate = target_rate
 
             records.append(record)
 
@@ -317,7 +312,7 @@ class HistoricalSimulation:
                     sim.config.housing_market, **event.housing_overrides
                 )
                 sim.config = replace(sim.config, housing_market=new_housing)
-                sim.housing_market.config = new_housing
+                sim.housing_market._config = new_housing
 
 
 # ---------------------------------------------------------------------------

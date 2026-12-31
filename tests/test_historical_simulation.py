@@ -103,6 +103,36 @@ class TestHistoricalSimulation:
         assert hsim._sim.config.mortgage.max_ltv == pytest.approx(0.75)
         assert len(result.records) == 4
 
+    def test_wages_follow_the_scenario(self):
+        paths = {"flat": [0.0] * 4, "rising": [0.1] * 4}
+        wages = {}
+        for name, path in paths.items():
+            scenario = replace(_mini_scenario(), income_growth_path=path)
+            result = HistoricalSimulation(scenario, base_config=_mini_config()).run()
+            wages[name] = result.records[-1].average_wage
+        assert wages["rising"] == pytest.approx(wages["flat"] * 1.1**4, rel=0.02)
+
+    def test_banks_charge_the_mortgage_rate_of_the_time(self):
+        rates = [0.025, 0.05, 0.10, 0.15]
+        scenario = replace(_mini_scenario(), mortgage_rate_path=rates)
+        hsim = HistoricalSimulation(scenario, base_config=_mini_config())
+        seen = []
+        step = hsim._sim.housing_market.clear
+
+        def clear(**options):
+            seen.append(hsim._sim.banks[0].mortgage_rate)
+            return step(**options)
+
+        hsim._sim.housing_market.clear = clear
+        hsim.run()
+        assert seen == rates
+
+    def test_housing_rules_reach_the_market(self):
+        event = RegulatoryEvent(1, "2020Q2", "x", {}, {"max_active_buyers": 0})
+        scenario = replace(_mini_scenario(), regulatory_events=[event])
+        result = HistoricalSimulation(scenario, base_config=_mini_config()).run()
+        assert sum(result.simulated_transactions[1:]) == 0
+
     def test_result_has_actual_data(self):
         scenario = _mini_scenario()
         hsim = HistoricalSimulation(scenario, base_config=_mini_config())

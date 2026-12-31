@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import math
 from unittest.mock import patch
 
 import pytest
 
+from companies_house_abm.abm.config import ModelConfig
+from companies_house_abm.abm.policy import settings_in
 from companies_house_abm.abm.scenarios import HistoricalScenario
 from companies_house_abm.calibration.scenarios import (
     _compute_growth_rates,
@@ -133,6 +136,39 @@ class TestBuildUk2013_2024:
         assert "Help to Buy" in starts["2013Q2"]
         assert "stamp duty holiday" in starts["2020Q3"]
         assert "Stamp duty holiday ends" in starts["2021Q4"]
+
+    def test_a_later_start_has_the_prices_pay_and_rules_of_its_time(self):
+
+        whole = build_uk_2013_2024()
+        part = whole.between("2020Q1", "2021Q4")
+        assert part.quarter_labels == whole.quarter_labels[28:36]
+        assert part.initial_average_price == whole.actual_hpi[28]
+        assert part.bank_rate_path == whole.bank_rate_path[28:36]
+        assert part.actual_transactions == whole.actual_transactions[28:36]
+        # Pay goes on from where the whole history has it by then
+        growth = [1 + g for g in whole.income_growth_path]
+        assert part.initial_pay_level > 1.1 * whole.initial_pay_level
+        assert part.initial_pay_level * math.prod(growth[28:]) == pytest.approx(
+            whole.initial_pay_level * math.prod(growth)
+        )
+        for period in range(8):
+            assert settings_in(ModelConfig(), part.policies, period) == settings_in(
+                ModelConfig(), whole.policies, period + 28
+            )
+        assert settings_in(ModelConfig(), part.policies, 0).mortgage.max_ltv == 0.95
+
+    @pytest.mark.parametrize(
+        ("start", "end", "message"),
+        [
+            ("2012Q4", "2020Q1", "not between 2013Q1 and 2024Q4"),
+            ("2020Q1", "2025", "not between"),
+            ("2020Q1", "2019Q4", "before the start"),
+        ],
+    )
+    def test_a_part_must_lie_in_the_scenario(self, start, end, message):
+
+        with pytest.raises(ValueError, match=message):
+            build_uk_2013_2024().between(start, end)
 
     def test_initial_average_price(self):
 

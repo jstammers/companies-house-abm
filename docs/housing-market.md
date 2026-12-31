@@ -252,6 +252,9 @@ the long-run rise follows from pay.
 - Sales barely change. The real market had a rush in 2021, when stamp duty was cut, and a
   slump in 2023.
 
+With `--start 2019Q1`, the run begins from the prices, pay and rules of that quarter. The
+typical error is then 7% as well (8 runs).
+
 ### Limits
 
 - **Home ownership cannot change.** Only owner-occupiers and banks sell. Each sale makes one

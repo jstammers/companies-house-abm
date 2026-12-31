@@ -11,8 +11,9 @@ data in :mod:`companies_house_abm.calibration.scenarios`.
 
 from __future__ import annotations
 
+import math
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -64,3 +65,41 @@ class HistoricalScenario:
             return [f"P{i}" for i in range(self.n_periods)]
         first = int(match[1]) * 4 + int(match[2]) - 1
         return [f"{q // 4}Q{q % 4 + 1}" for q in range(first, first + self.n_periods)]
+
+    def between(self, start: str, end: str) -> HistoricalScenario:
+        """Return the part of the scenario from one quarter to another, both included.
+
+        It begins with the house prices and pay of the new start, and keeps the
+        policies that were already in force by then.
+
+        Args:
+            start: First quarter (e.g. ``"2015Q1"``).
+            end: Last quarter.
+
+        Raises:
+            ValueError: If a quarter is not in the scenario, or *end* is before *start*.
+        """
+        labels = self.quarter_labels
+        for quarter in (start, end):
+            if quarter not in labels:
+                raise ValueError(
+                    f"{quarter!r} is not between {labels[0]} and {labels[-1]}"
+                )
+        first, last = labels.index(start), labels.index(end) + 1
+        if last <= first:
+            raise ValueError(f"the end ({end}) is before the start ({start})")
+        growth = math.prod(1 + g for g in self.income_growth_path[:first])
+        prices = self.actual_hpi[first:last]
+        return replace(
+            self,
+            start_quarter=start,
+            n_periods=last - first,
+            initial_average_price=prices[0] if prices else self.initial_average_price,
+            initial_pay_level=self.initial_pay_level * growth,
+            bank_rate_path=self.bank_rate_path[first:last],
+            mortgage_rate_path=self.mortgage_rate_path[first:last],
+            income_growth_path=self.income_growth_path[first:last],
+            policies=[policy.delayed(-first) for policy in self.policies],
+            actual_hpi=prices,
+            actual_transactions=self.actual_transactions[first:last],
+        )

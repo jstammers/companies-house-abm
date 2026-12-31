@@ -29,17 +29,18 @@ between supply and demand are the norm — just like real housing markets.
 ### Data Flow
 
 ```
-Household.decide_buy_or_rent()  →  wants_to_buy = True/False
-Owner sell decision (2%/period)  →  Property.list_for_sale()
+Household.decide_buy_or_rent()        →  wants_to_buy = True/False
+Owner sell decision (1.5% a quarter)  →  Property.list_for_sale()
+Repossession                          →  Property.list_for_sale()
                                          ↓
                             HousingMarket.clear()
                                          ↓
                     ┌────────────────────────────────────────┐
                     │  1. Update asking prices (aspiration)  │
-                    │  2. Collect buyers (wants_to_buy)      │
+                    │  2. Collect buyers who are looking     │
                     │  3. Collect listings (on_market)       │
                     │  4. Bilateral matching                 │
-                    │  5. Update statistics                  │
+                    │  5. Revalue all homes                  │
                     └────────────────────────────────────────┘
                                          ↓
               Bank.evaluate_mortgage() → Bank.originate_mortgage()
@@ -47,37 +48,48 @@ Owner sell decision (2%/period)  →  Property.list_for_sale()
                               Property.sell() → ownership transfer
 ```
 
+A period is a quarter. Rent and mortgage payments are monthly amounts, so three are paid in
+each period.
+
 ## Key Mechanisms
 
 ### Aspiration-Level Pricing (Farmer 2025)
 
-Sellers set asking prices above market value and gradually reduce them:
+Sellers ask for more than the home is worth and gradually lower the price:
 
 1. **Initial listing**: `asking_price = market_value × (1 + initial_markup)`
    (default markup: 5%)
-2. **Monthly reduction**: `asking_price *= (1 - price_reduction_rate)`
-   (default reduction: 10%)
-3. **Delisting**: After `max_months_listed` periods without a sale, the
-   property is removed from the market (default: 6 months)
+2. **Reduction**: `asking_price *= (1 - price_reduction_rate)` for each quarter without a
+   sale (default reduction: 10%)
+3. **Delisting**: owners give up after `max_months_listed` months (default: 6). Empty homes,
+   such as repossessed ones, stay on the market.
 
-This creates the characteristic downward price adjustment observed in real
-markets and allows persistent supply-demand imbalances.
+### How House Prices Change
+
+After each quarter, the value of every home changes by the same percentage:
+
+```
+growth = total paid for the homes sold ÷ total value of those homes
+```
+
+If homes sell at the first asking price, prices rise. If sellers have to lower the price,
+prices fall. Like an official index, this does not depend on whether cheap or expensive
+homes were sold.
 
 ### Buy/Rent Decision
 
-Households compare the expected monthly cost of owning versus renting:
+A renter wants to buy if a year in the average home costs less as an owner than as a tenant:
 
-- **Cost of owning** = mortgage payment + maintenance − expected appreciation
-- **Cost of renting** = average price × rental yield / 12
+- **Owning** = interest on the part that must be borrowed + maintenance − expected growth in
+  the value
+- **Renting** = 12 × the average monthly rent
 
-Price expectations combine backward-looking trend extrapolation (65% weight)
-with a forward-looking fundamental growth assumption (2% annual, 35% weight),
-following the behavioural expectation formation described by Farmer (2025).
+People expect prices to grow by a mix of the recent trend (65% weight) and 2% a year (35%).
+Renters with more savings borrow less, so high mortgage rates put off some of them and not
+others. Buyers must have a job.
 
-A renter decides to buy if:
-
-1. Owning is cheaper than renting (expected)
-2. They can afford the deposit (≥ 10% of average price)
+Only `search_share` of those who want to buy look for a home in a given quarter. It is set so
+that about 1% of homes are sold each quarter, as in the UK.
 
 ### FPC Macroprudential Toolkit
 
@@ -99,12 +111,21 @@ These parameters are fully configurable, enabling policy experiments
 Each period, the market matches buyers to properties:
 
 1. Shuffle buyers randomly (fairness)
-2. Each buyer computes their budget: `wealth + max_mortgage` (where
-   `max_mortgage = annual_income × 4.5`)
-3. Buyer visits up to `search_intensity` (default: 10) affordable properties
-4. Buyer selects the best value: lowest `asking_price / quality` ratio
+2. Each buyer's budget is the lowest of three amounts:
+   - savings plus the largest loan that a bank would give for the buyer's income
+   - the price for which the savings cover the deposit and the transaction costs
+   - the price that the buyer has in mind: 4.5 × yearly income, with a random spread between
+     buyers (Baptista et al. 2016, equation 3)
+3. Buyer visits up to `search_intensity` (default: 10) homes within the budget
+4. Buyer picks the one with the highest value
 5. Bank evaluates the mortgage application
-6. If approved: ownership transfers, mortgage created, seller receives proceeds
+6. If approved: ownership transfers and the seller's mortgage is paid off. The buyer pays the
+   transaction costs, which go to the government.
+
+### Repossession
+
+A household that cannot pay for three months loses the home, which is then sold. The sale
+pays off the mortgage. The household keeps what is left, or owes the rest.
 
 ## Running a Simulation
 
@@ -114,7 +135,7 @@ Each period, the market matches buyers to properties:
 from companies_house_abm.abm.model import Simulation
 
 sim = Simulation.from_config()
-result = sim.run(periods=60)  # 60 months = 5 years
+result = sim.run(periods=20)  # 20 quarters = 5 years
 
 # Access housing time series
 for record in result.records:
@@ -139,7 +160,7 @@ from companies_house_abm.abm.config import (
 from companies_house_abm.abm.model import Simulation
 
 config = ModelConfig(
-    simulation=SimulationConfig(periods=120, seed=42),
+    simulation=SimulationConfig(periods=40, seed=42),
     properties=PropertyConfig(count=5000, average_price=300_000),
     housing_market=HousingMarketConfig(
         search_intensity=15,
@@ -169,12 +190,11 @@ for max_ltv in [0.75, 0.85, 0.95]:
     config = ModelConfig(mortgage=MortgageConfig(max_ltv=max_ltv))
     sim = Simulation(config)
     sim.initialize_agents()
-    result = sim.run(periods=60)
+    result = sim.run(periods=20)
     final = result.records[-1]
     print(
         f"LTV={max_ltv:.0%}: "
         f"Price=£{final.average_house_price:,.0f} "
-        f"Ownership={final.homeownership_rate:.1%} "
         f"Txns={sum(r.housing_transactions for r in result.records)}"
     )
 ```
@@ -197,20 +217,49 @@ Housing-specific parameters in the UI:
 - **Max DTI** — Maximum debt-to-income multiple (2.0–7.0)
 - **Search intensity** — Properties visited per buyer per period (1–50)
 
+### What Moves House Prices
+
+Average change in house prices compared with an unchanged economy, over 16 pairs of runs. The
+mortgage rate is otherwise held at 3.5%:
+
+| Change | After 1 year | After 3 years | After 7 years |
+|---|---:|---:|---:|
+| Mortgage rate 5% | −1% | −7% | −13% |
+| Mortgage rate 8% | −5% | −17% | −33% |
+| Loans up to 3 × income, not 4.5 | −2% | −7% | −12% |
+| Loans up to 75% of the value, not 90% | −1% | −2% | −2% |
+| Transaction costs 10%, not 5% | 0% | −1% | −2% |
+| Pay 10% higher | +1% | +4% | +10% |
+
 ### Historical Simulation
 
-`companies_house_abm housing simulate-historical` runs the UK from 2013 to 2024. Wages,
-Bank Rate, mortgage rates and changes in the rules come from the period.
+`companies_house_abm housing simulate-historical` runs the UK from 2013 to 2024. Pay, rents,
+Bank Rate, mortgage rates and changes in the rules come from the period. Average of 20 runs:
 
-**Do not rely on its house prices.** In the simulation they stay about level (×0.97),
-while real ones rose by 70%. Known reasons:
+| 2013–2024 | Before the fixes | Now | Actual |
+|---|---:|---:|---:|
+| Average price in 2024 ÷ 2013 | 0.98 | 1.57 | 1.63 |
+| Typical error in the price (RMSE) | 37% | 7% | |
 
-- The value of each home is set at the start and never changes. Homes are always listed at
-  5% above it, whatever buyers earn, so prices cannot rise.
-- Buyers' yearly income is taken as 12 times their quarterly wage, which lets them borrow
-  three times too much.
-- One month of rent or mortgage is charged per quarter.
-- `transaction_cost` is not used, so changes in stamp duty have no effect.
+The run starts from the real price in 2013. No setting was fitted to the later ones, and
+the long-run rise follows from pay.
+
+**It gets the long-run rise right, but not the timing:**
+
+- Growth from year to year does not follow the real one (correlation −0.2). Real prices
+  rose fastest in 2013–2016 and stalled in 2023. The simulated ones rise steadily.
+- Sales barely change. The real market had a rush in 2021, when stamp duty was cut, and a
+  slump in 2023.
+
+### Limits
+
+- **Home ownership cannot change.** Only owner-occupiers and banks sell. Each sale makes one
+  owner a renter and one renter an owner, so the share stays at 64%. Do not use the model to
+  study ownership.
+- **Prices drift upwards** by about a quarter in 20 years, even if pay does not rise, because
+  savings build up. The size depends on `search_share`: none at 0.03, 40% in 15 years at 0.1.
+- Owners start without mortgages, and there is one national market.
+- Everyone gets an equal part of rents and profits, so there are no landlords.
 
 ### Calibration from Live Data
 
@@ -249,13 +298,16 @@ prop_config, market_config = calibrate_housing()
 |-----------|---------|-------------|
 | `search_intensity` | 10 | Properties visited per buyer per period |
 | `initial_markup` | 5% | Initial asking price markup above market value |
-| `price_reduction_rate` | 10% | Monthly price reduction for unsold listings |
-| `max_months_listed` | 6 | Months before delisting |
+| `price_reduction_rate` | 10% | Price reduction for each quarter without a sale |
+| `max_months_listed` | 6 | Months before an owner gives up |
 | `backward_expectation_weight` | 0.65 | Weight on backward-looking price trend |
-| `expectation_lookback` | 12 | Months of price history for expectations |
-| `transaction_cost` | 5% | Transaction costs (stamp duty etc.) |
+| `expectation_lookback` | 12 | Quarters of price history for expectations |
+| `transaction_cost` | 5% | Transaction costs (stamp duty etc.), paid by the buyer |
 | `maintenance_cost` | 1% | Annual maintenance cost as share of value |
 | `rental_yield` | 4.5% | Gross rental yield |
+| `search_share` | 5% | Share of willing buyers who look for a home in a quarter |
+| `desired_price_to_income` | 4.5 | Price that buyers have in mind, in years of income |
+| `desired_price_spread` | 0.5 | Spread between buyers (standard deviation of the logarithm) |
 
 ### MortgageConfig
 
@@ -266,6 +318,7 @@ prop_config, market_config = calibrate_housing()
 | `stress_test_buffer` | 3% | Rate buffer for affordability stress test |
 | `default_term_months` | 300 | Default mortgage term (25 years) |
 | `fixed_rate_share` | 75% | Share of new mortgages at fixed rates |
+| `fixed_rate_period` | 24 months | Time before a fixed rate changes to the current one |
 | `mortgage_risk_weight` | 0.35 | Basel risk weight for mortgage assets |
 | `foreclosure_threshold` | 3 months | Arrears before foreclosure |
 | `mortgage_spread` | 1.5% | Spread over policy rate |
@@ -276,11 +329,11 @@ Each period record includes:
 
 | Field | Description |
 |-------|-------------|
-| `average_house_price` | Mean transaction price this period |
+| `average_house_price` | Average value of all homes |
 | `housing_transactions` | Number of sales completed |
 | `housing_listings` | Properties currently on the market |
 | `homeownership_rate` | Share of households who are owner-occupiers |
-| `house_price_inflation` | Monthly house price change |
+| `house_price_inflation` | House price change in the quarter |
 | `total_mortgage_lending` | Total new mortgage lending this period |
 | `foreclosures` | Mortgages foreclosed this period |
 

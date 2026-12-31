@@ -32,9 +32,9 @@ Households supply labour, consume goods, and participate in the housing market. 
 
 1. **Receive income** — wages if employed, transfer income if not, and profits and rents paid out in the last period.
 2. **Make housing payment** — mortgage amortisation (if owner) or rent payment (if renter).
-3. **Consume** — a consumption function combining a fraction of remaining income (MPC) and a small draw on wealth.
+3. **Consume** — a consumption function combining a fraction of the income left after tax and housing costs (MPC) and a small draw on wealth.
 4. **Save** — unspent income accumulates as deposits/wealth.
-5. **Decide buy or rent** — compare expected cost of owning vs renting using backward/forward-looking price expectations (Farmer 2025).
+5. **Decide buy or rent** — compare the yearly cost of owning and renting, given mortgage rates, savings and the growth in prices that people expect (Farmer 2025).
 
 Key attributes: `income`, `wealth`, `mpc`, `employed`, `wage`, `tenure`, `property_id`, `mortgage`, `rent`, `housing_wealth`, `wants_to_buy`.
 
@@ -91,12 +91,13 @@ Firms with negative cash balances apply for loans.  Applications are distributed
 
 The housing market uses **bilateral matching with aspiration-level pricing** (Farmer 2025), fundamentally different from the equilibrium-clearing approach used for goods and labour.  Each period:
 
-1. **Sellers update asking prices** — unsold listings are reduced by 10% per period; after 6 months they are delisted (aspiration-level adaptation).
-2. **Buyers search** — each buyer visits up to 10 listed properties within their budget and selects the best value.
+1. **Sellers update asking prices** — unsold listings are reduced by 10% per period; after 6 months owners give up (aspiration-level adaptation).
+2. **Buyers search** — each buyer visits up to 10 listed properties within their budget and picks the most valuable. The budget depends on savings, on what banks lend, and on income.
 3. **Mortgage evaluation** — banks apply FPC macroprudential checks: LTV cap (90%), DTI limit (4.5x), and an affordability stress test (+3% rate buffer).
-4. **Transactions** — if the mortgage is approved, ownership transfers, the bank creates a mortgage, and aggregate statistics are updated.
+4. **Transactions** — if the mortgage is approved, ownership transfers, the bank creates a mortgage, and the seller's mortgage is paid off.
+5. **Revaluation** — the value of every home moves by how far the sales were above or below the values of the homes sold.
 
-Properties are passive assets (not agents) with region, type, quality, and price attributes.  Mortgages are shared reference objects between banks and households.
+Properties are passive assets (not agents) with region, type, and price attributes.  Mortgages are shared reference objects between banks and households.
 
 See [Housing Market](housing-market.md) for full documentation.
 
@@ -116,7 +117,7 @@ Each simulation period follows this 16-step sequence:
 10. **Housing market clears** (bilateral matching, mortgage origination).
 11. Government calculates spending.
 12. Goods market clears (demand allocated, markup adaptation).  The value of sales is GDP: firms buy nothing from each other, so it is also value added.
-13. Taxes collected (corporate and income), then profits, rents and interest paid out.
+13. Taxes collected (corporate and income; buyers of homes paid theirs in step 10), then profits, rents and interest paid out.
 14. Government ends period (deficit, debt) and sets its next spending ratio.
 15. Central bank observes inflation and output gap.
 16. Banks step (income calculation, capital update).

@@ -178,26 +178,33 @@ collapses, but **do not use it for policy questions**. Average of 20 runs of 80 
 
 | After 80 quarters | Before the fixes | Now |
 |---|---:|---:|
-| Goods sold, compared with what firms could make at the start | 10% | 93% |
+| Goods sold, compared with what firms could make at the start | 10% | 95% |
 | Wages paid by firms that had failed | 90% | 0% |
-| Public debt, compared with yearly GDP | −1,243% | 59% |
-| UK targets met, of 7 | 1.1 | 4.2 |
+| Public debt, compared with yearly GDP | −1,243% | 79% |
+| UK targets met, of 7 | 1.1 | 1.7 |
 
 It used to fail because buyers who found a firm sold out did not try another, output could
 never rise, money disappeared when it changed hands, and public spending fell after a
 surplus.
 
+It met 4.2 targets until households began to set aside tax and housing costs before they spend.
+They used to spend more than they had, which pushed up profit margins. That produced the
+right inflation and wage share for the wrong reason. Households now save 5–9% of their
+income. In the UK it was 8% in 2013–2024 (ONS, series DGD8). Setting `mpc_mean` to 0.95 would
+meet 3.6 targets, but would move saving away from the data.
+
 It still cannot answer policy questions:
 
-- **Output does not respond to policy.** Buyers want to spend about 20% more than there is
-  to buy, so firms sell everything they make. Cutting public spending by a quarter, raising
-  income tax to 30%, or moving interest rates between 0.1% and 10% changes output by less
-  than 0.1%.
-- **Nothing grows.** Workers never become more productive and firms do not invest. The
-  target for GDP growth is met through rising prices alone.
+- **Interest rates do nothing to output.** Moving them between 0.1% and 10% changes it by
+  0.1% or less, because firms do not invest. They do change house prices and sales.
+- **Tax and spending have an effect, but it has not been checked against evidence.** Cutting
+  public spending by a quarter lowers output by 6.5% after a year, and raising income tax to
+  30% lowers it by 7%. In both cases output is above the baseline five years later.
+- **Nothing grows.** Workers never become more productive and firms do not invest. GDP
+  growth and inflation are both below target.
 - **Pay does not follow prices.** Prices rise through firms' profit margins, so the share
-  of wages in GDP falls throughout, from 87% to 53%.
-- **It has no business cycle.** GDP growth varies a third as much as it should.
+  of wages in GDP falls throughout, from 86% to 73%.
+- **It has no business cycle.** GDP growth varies a quarter as much as it should.
 - **Many settings do nothing,** including `entry_rate`, `investment_sensitivity`,
   `wage_adjustment_speed` and `phillips_curve_slope`.
 

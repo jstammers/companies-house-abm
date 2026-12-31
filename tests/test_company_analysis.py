@@ -7,6 +7,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import polars as pl
+import pytest
 
 from companies_house.analysis.benchmarks import (
     SectorBenchmark,
@@ -22,6 +23,7 @@ from companies_house.analysis.reports import (
     build_pl_history,
     compute_derived_metrics,
     generate_report,
+    search_companies,
     split_statements,
 )
 
@@ -178,6 +180,28 @@ class TestBuildHistories:
         _, bs_df = split_statements(_df(rows))
         hist = build_bs_history(bs_df)
         assert hist["current_assets"].dtype == pl.Float64
+
+    def test_one_row_per_period_from_the_latest_filing(self):
+        year = {"period_start": "2021-02-01", "period_end": "2022-01-31"}
+        later = _make_row(
+            balance_sheet_date="2023-01-31", net_profit=120.0, turnover=None, **year
+        )
+        first = _make_row(
+            balance_sheet_date="2022-01-31", net_profit=100.0, turnover=900.0, **year
+        )
+        hist = build_pl_history(_df([later, first]))
+        assert hist["profit_loss_for_period"].to_list() == [120.0]
+        assert hist["turnover_gross_operating_revenue"].to_list() == [900.0]
+
+        instants = _df([_make_instant_row(), _make_instant_row()])
+        assert build_bs_history(instants).height == 1
+
+    def test_employees_belong_to_the_filing_year_only(self):
+        year_before = _make_instant_row(date="2022-01-31", employees=92.0)
+        year_before["balance_sheet_date"] = datetime.date(2023, 1, 31)
+        rows = [year_before, _make_instant_row(date="2023-01-31", employees=92.0)]
+        hist = build_bs_history(_df(rows))
+        assert hist["average_number_employees_during_period"].to_list() == [None, 92.0]
 
     def test_empty_returns_empty(self):
         empty = pl.DataFrame()
@@ -445,6 +469,13 @@ class TestGenerateReport:
         result = generate_report("MOCK COMPANY", parquet_path=path)
         assert "MOCK COMPANY LTD" in result
         assert "PROFIT & LOSS" in result
+
+    @pytest.mark.parametrize("name", ["(HOLDINGS", "oc123456"])
+    def test_finds_by_exact_text_or_id(self, tmp_path, name):
+        path = tmp_path / "one.parquet"
+        row = _make_row(company_id="OC123456", entity_name="ACME (HOLDINGS) LTD")
+        pl.from_dicts([row]).write_parquet(path)
+        assert search_companies(name, path)["company_id"].to_list() == ["OC123456"]
 
     def test_multiple_matches_warns(self, tmp_path):
         # Write two companies with similar names

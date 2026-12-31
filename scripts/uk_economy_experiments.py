@@ -13,13 +13,16 @@ from __future__ import annotations
 
 import argparse
 import os
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import replace
+from functools import partial
+from typing import Any
 
 import numpy as np
 
 from companies_house_abm.abm.rules import FlatTax, RaisedRate
 from companies_house_abm.abm.timeline import Timeline
-from companies_house_abm.abm.uk_economy import UKEconomyConfig, UKEconomyRules
+from companies_house_abm.abm.uk_economy import UKEconomyConfig, simulate
 from companies_house_abm.calibration.uk_economy import (
     SEARCH,
     build_uk_economy,
@@ -30,14 +33,21 @@ from companies_house_abm.calibration.uk_economy import (
     uk_history,
 )
 from companies_house_abm.reporting.policy import policy_effect
+from companies_house_abm.reporting.runs import Comparison
 from companies_house_abm.reporting.stylised_facts import FACTS, measure, tolerance
 
 FITTED = ("1997Q1", "2012Q4")
 HELD_OUT = ("2013Q1", "2026Q3")
+#: What the policy table shows, and how each change is measured
+SERIES = (
+    ("GDP, %", "gdp_real", Comparison.percent),
+    ("Prices, %", "cpi", Comparison.percent),
+    ("Unemployment, points", "unemployment", Comparison.points),
+)
 
 C = UKEconomyConfig()
 SHARE = Timeline(C.government_share)
-POLICIES: dict[str, UKEconomyRules] = {
+POLICIES: dict[str, dict[str, Timeline[Any]]] = {
     "Policy rate up 1 point, one quarter": {
         "rate_rule": Timeline(C.rate_rule).during(0, 1, RaisedRate(C.rate_rule, 0.01))
     },
@@ -102,18 +112,18 @@ def main() -> None:
         score = distance(facts, observed, allowed)
         print(f"\n{close} of {len(FACTS)} close; distance {score:.2f}")
 
-    config = replace(UKEconomyConfig(), **behaviour)
+    usual = partial(simulate, replace(UKEconomyConfig(), **behaviour), 20)
     years = (1, 2, 3, 5)
     print("\n| Policy | Series |" + "".join(f" Year {y} |" for y in years))
     print("|---|---|" + "---:|" * len(years))
-    for name, rules in POLICIES.items():
-        result = policy_effect(
-            config, **rules, seeds=range(args.seeds), quarters=20, workers=workers
-        )
-        for series in ("gdp_real", "cpi", "unemployment"):
-            cells = (result.year(series, year) for year in years)
-            values = "".join(f" {e:+.2f} ± {2 * se:.2f} |" for e, se in cells)
-            print(f"| {name} | {series} |{values}")
+    with ProcessPoolExecutor(workers) as pool:
+        for name, rules in POLICIES.items():
+            effect = policy_effect(usual, seeds=range(args.seeds), pool=pool, **rules)
+            for label, series, change in SERIES:
+                quarters = change(effect, series)
+                cells = [quarters.over(4 * year - 4, 4 * year) for year in years]
+                values = "".join(f" {c.mean:+.2f} ± {2 * c.error:.2f} |" for c in cells)
+                print(f"| {name} | {label} |{values}")
 
 
 if __name__ == "__main__":

@@ -123,6 +123,16 @@ Company-level financial reporting lives in `companies_house.analysis`.
       show_root_heading: true
       show_source: true
 
+::: companies_house_abm.reporting.runs
+    options:
+      show_root_heading: true
+      show_source: true
+
+::: companies_house_abm.reporting.policy
+    options:
+      show_root_heading: true
+      show_source: true
+
 ## ABM Module
 
 ### Simulation

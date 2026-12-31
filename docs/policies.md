@@ -42,6 +42,13 @@ Periods count from 0. Where changes overlap, the last one added applies.
 **`Timeline(b)` is not a reform.** It describes an economy that has always had `b`. To see
 what happens when `b` arrives, write `Timeline(a).since(0, b)`.
 
+**The usual value replaces the setting.** The usual income tax is 20% in the whole economy and
+30% in the toy one, so `Timeline(FlatTax(0.20)).since(8, FlatTax(0.22))` cuts the tax of the
+toy economy before it raises it.
+
+To see what a policy does, compare many runs [with and without
+it](running-models.md#measure-a-policy).
+
 ## Rules
 
 | Question | Rules | Method |
@@ -103,11 +110,10 @@ Some things change from outside, without anybody deciding them. They use timelin
 | `import_price_rise` | Share | | yes |
 
 - `create_sector_representative_simulation` takes the same rules as `Simulation`.
-- `policy_effect` takes those of the toy UK economy, and compares runs with and without them.
 - `FinancialSimulation`, the [crash model](financial-market-crash.md), takes `haircut_rule`.
   Its periods are days.
 - `HistoricalScenario.rules` is a function that returns the rules of the time, given the
-  settings of the run.
+  settings of the run. Rules passed to `HistoricalSimulation` replace them.
 - [Farmer's models](farmer-models.md) repeat published results and take no rules.
 
 Two rules do little in the whole economy at present. The capital of its banks is about 100

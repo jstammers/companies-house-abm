@@ -70,6 +70,7 @@ nav:
   - ABM Design: abm-design.md
   - Modelling Approach: modelling-approach.md
   - Policies: policies.md
+  - Run a Model Many Times: running-models.md
   - Toy UK Economy: uk-economy.md
   - Farmer's Models: farmer-models.md
   - Housing Market: housing-market.md

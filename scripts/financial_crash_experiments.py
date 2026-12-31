@@ -30,6 +30,7 @@ import os
 import sys
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -58,6 +59,7 @@ from companies_house_abm.reporting.financial_metrics import (  # noqa: E402
     procyclicality,
     stylised_facts_report,
 )
+from companies_house_abm.reporting.runs import Runs, run_seeds  # noqa: E402
 
 OUTPUT_PATH = _REPO_ROOT / "docs" / "financial-market-crash-results.json"
 
@@ -166,60 +168,40 @@ def run_shock(name: str, leverage: float, seed: int, frozen_haircuts: bool) -> d
     }
 
 
-def _collect(runs: list[dict]) -> dict:
+def _summary(values: np.ndarray) -> dict:
+    return {"median": float(np.nanmedian(values)), "by_seed": values.tolist()}
+
+
+def _collect(runs: Runs) -> dict:
     """Median and per-seed values for each metric."""
-    return {
-        key: {
-            "median": float(np.nanmedian([run[key] for run in runs])),
-            "by_seed": [run[key] for run in runs],
-        }
-        for key in runs[0]
-    }
+    return {name: _summary(values) for name, values in runs.results.items()}
 
 
 def main() -> None:
     long_seeds, shock_seeds = range(1, 9), range(1, 13)
     workers = max(1, min(8, (os.cpu_count() or 2) - 2))
     print(f"Running with {workers} workers...")
+    results: dict = {"baseline": {}, "shocks": {}}
     with ProcessPoolExecutor(workers) as pool:
-        # Longest runs first so the pool stays busy
-        baseline = {
-            leverage: [pool.submit(run_baseline, leverage, s) for s in long_seeds]
-            for leverage in (3.0, 5.0)
-        }
-        ai = [pool.submit(run_ai_concentration, s) for s in long_seeds]
-        shocks = {
-            (name, leverage, frozen): [
-                pool.submit(run_shock, name, leverage, s, frozen) for s in shock_seeds
-            ]
-            for name, leverage in SHOCK_ARMS
-            for frozen in (False, True)
-        }
-
-        results: dict = {
-            "baseline": {
-                f"leverage_{leverage:g}x": _collect([f.result() for f in futures])
-                for leverage, futures in baseline.items()
-            },
-            "shocks": {},
-            "ai_concentration": _collect([f.result() for f in ai]),
-        }
+        for leverage in (3.0, 5.0):
+            runs = run_seeds(partial(run_baseline, leverage), long_seeds, pool)
+            results["baseline"][f"leverage_{leverage:g}x"] = _collect(runs)
+        results["ai_concentration"] = _collect(
+            run_seeds(run_ai_concentration, long_seeds, pool)
+        )
         for name, leverage in SHOCK_ARMS:
+            shock = partial(run_shock, name, leverage)
             responding, frozen = (
-                [f.result() for f in shocks[name, leverage, flag]]
+                run_seeds(partial(shock, frozen_haircuts=flag), shock_seeds, pool)
                 for flag in (False, True)
             )
-            ratios = [
-                a["fire_sale_discount"] / b["fire_sale_discount"]
-                for a, b in zip(responding, frozen, strict=True)
-            ]
             results["shocks"][f"{name}_{leverage:g}x"] = {
                 "haircuts_respond": _collect(responding),
                 "haircuts_frozen": _collect(frozen),
-                "discount_ratio": {
-                    "median": float(np.median(ratios)),
-                    "by_seed": ratios,
-                },
+                "discount_ratio": _summary(
+                    responding.results["fire_sale_discount"]
+                    / frozen.results["fire_sale_discount"]
+                ),
             }
 
     results["seeds"] = {"baseline_and_ai": [*long_seeds], "shocks": [*shock_seeds]}

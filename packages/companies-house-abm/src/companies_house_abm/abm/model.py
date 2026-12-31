@@ -6,7 +6,7 @@ the period-by-period execution loop described in the design document.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from itertools import chain
 from typing import TYPE_CHECKING, TypedDict, Unpack
 
@@ -20,7 +20,7 @@ from companies_house_abm.abm.agents.firm import Firm
 from companies_house_abm.abm.agents.government import Government
 from companies_house_abm.abm.agents.household import Household
 from companies_house_abm.abm.assets.property import Property
-from companies_house_abm.abm.base import ConfiguredModel
+from companies_house_abm.abm.base import ConfiguredModel, as_series
 from companies_house_abm.abm.config import (
     PERCENTILES,
     PERIODS_PER_YEAR,
@@ -859,3 +859,21 @@ class Simulation(ConfiguredModel[ModelConfig]):
             total_mortgage_lending=housing_state["total_mortgage_lending"],
             foreclosures=foreclosures,
         )
+
+
+def simulate(
+    config: ModelConfig | None = None,
+    periods: int | None = None,
+    seed: int | None = None,
+    **rules: Unpack[EconomyRules],
+) -> dict[str, np.ndarray]:
+    """Run the economy and return each field of :class:`PeriodRecord` as an array.
+
+    Without *periods* or a *seed*, those in the settings apply.
+    """
+    config = config or load_config()
+    if seed is not None:
+        config = replace(config, simulation=replace(config.simulation, seed=seed))
+    simulation = Simulation(config, **rules)
+    simulation.initialize_agents()
+    return as_series(simulation.run(periods).records)

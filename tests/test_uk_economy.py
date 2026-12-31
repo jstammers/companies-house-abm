@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from functools import partial
 
 import numpy as np
 import pytest
@@ -124,15 +125,11 @@ class TestPolicy:
         ],
     )
     def test_direction_in_the_second_year(
-        self, rules: UKEconomyRules, series: str, sign: int
+        self, rules: dict[str, Timeline], series: str, sign: int
     ) -> None:
-        result = policy_effect(SMALL, seeds=range(12), quarters=8, **rules)
-        effect, error = result.year(series, 2)
-        assert sign * effect > 2 * error
-
-    def test_a_rule_that_never_changes_has_no_effect_to_measure(self) -> None:
-        with pytest.raises(ValueError, match="income_tax never changes"):
-            policy_effect(SMALL, seeds=range(2), income_tax=Timeline(FlatTax(0.4)))
+        effect = policy_effect(partial(simulate, SMALL, 8), seeds=range(12), **rules)
+        second_year = effect.points(series).over(4, 8)
+        assert sign * second_year.mean > 2 * second_year.error
 
     def test_capital_rules_work_through_lending(self) -> None:
         without = simulate(SMALL, quarters=4, seed=1)

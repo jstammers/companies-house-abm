@@ -58,6 +58,16 @@ def test_model_does_not_depend_on_the_layers_above_it():
     assert _violations(ABM / "abm", forbidden) == []
 
 
+def test_the_runner_knows_no_model():
+    assert _violations(ABM / "reporting/runs.py", ("companies_house_abm",)) == []
+    models = tuple(
+        f"companies_house_abm.abm.{path.stem}"
+        for path in (ABM / "abm").iterdir()
+        if path.stem != "timeline"
+    )
+    assert _violations(ABM / "reporting/policy.py", models) == []
+
+
 @pytest.mark.parametrize("source", [UK_DATA, COMPANIES_HOUSE], ids=lambda p: p.name)
 def test_data_sources_do_not_depend_on_the_model(source):
     assert _violations(source, ("companies_house_abm",)) == []

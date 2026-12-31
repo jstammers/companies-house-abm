@@ -122,10 +122,26 @@ def _boe_quarter_sum(series: str) -> dict[str, float]:
 
 _OECD_OVERNIGHT_URL = (
     "https://sdmx.oecd.org/public/rest/data/OECD.SDD.STES,DSD_STES@DF_FINMARK,4.0"
-    "/GBR.M.IRSTCI.PA.....?startPeriod=2013-01&format=csvfile"
+    "/GBR.M.IRSTCI.PA.....?startPeriod=1997-01&format=csvfile"
 )
 _OVERNIGHT_SPREAD = 0.05  # the overnight rate sits about 5bp under Bank Rate
 _BANK_RATE_LEVELS = [0.10] + [0.25 * step for step in range(1, 81)]
+
+
+def _overnight_monthly() -> Monthly:
+    monthly: Monthly = {}
+    for row in csv.DictReader(
+        io.StringIO(get_text(_OECD_OVERNIGHT_URL, timeout=_TIMEOUT))
+    ):
+        year, month = map(int, row["TIME_PERIOD"].split("-"))
+        monthly[year, month] = float(row["OBS_VALUE"])
+    return monthly
+
+
+def _overnight_rate() -> dict[str, float]:
+    """Average overnight interbank rate in each complete quarter."""
+    totals = _quarter_sum(_overnight_monthly())
+    return {quarter: total / 3 for quarter, total in totals.items()}
 
 
 def _bank_rate_from_overnight() -> dict[str, float]:
@@ -135,19 +151,18 @@ def _bank_rate_from_overnight() -> dict[str, float]:
     or October, so the average overnight rate in those months reveals where Bank
     Rate stood when the previous quarter ended. The result is rounded to the
     levels the Committee uses. This gives the published Bank Rate in every quarter
-    from 2013Q1 to 2024Q4.
+    from 2013Q1 to 2024Q4. Earlier quarters are left out: the Committee then met
+    every month and often changed the rate.
     """
-    text = get_text(_OECD_OVERNIGHT_URL, timeout=_TIMEOUT)
     rates: dict[str, float] = {}
-    for row in csv.DictReader(io.StringIO(text)):
-        year, month = map(int, row["TIME_PERIOD"].split("-"))
-        if month % 3 != 1:
+    for (year, month), overnight in _overnight_monthly().items():
+        if month % 3 != 1 or (year, month) <= (2013, 1):
             continue
-        implied = float(row["OBS_VALUE"]) + _OVERNIGHT_SPREAD
-        quarter = _to_quarter_label(
-            *((year, month - 1) if month > 1 else (year - 1, 12))
+        implied = overnight + _OVERNIGHT_SPREAD
+        previous = (year, month - 1) if month > 1 else (year - 1, 12)
+        rates[_to_quarter_label(*previous)] = min(
+            _BANK_RATE_LEVELS, key=lambda level: abs(level - implied)
         )
-        rates[quarter] = min(_BANK_RATE_LEVELS, key=lambda level: abs(level - implied))
     return rates
 
 
@@ -306,6 +321,7 @@ _MACRO: dict[str, _Series] = {
         "/timeseries/hf6x/pusf",
         sa=False,
     ),
+    "overnight_rate": _Series("Overnight interbank rate", "%", _overnight_rate),
     "unemployment": _ons_series(
         "Unemployment rate",
         "%",

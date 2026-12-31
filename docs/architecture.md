@@ -81,7 +81,8 @@ packages/
 │       ├── cli.py                    # ABM CLI: calibrate, profile-firms, run/evaluate simulations, serve
 │       ├── calibration/             # Data → ModelConfig (retrieval lives in uk-data)
 │       │   ├── from_data.py          # Translate fetched ONS/BoE/HMRC data into ModelConfig
-│       │   ├── firm_profiles.py      # Firm data profiling and distribution fitting
+│       │   ├── firms.py              # Company accounts → sectors, sizes and cash of firms
+│       │   ├── firm_profiles.py      # Firm data loading, profiling and distribution fitting
 │       │   ├── input_output.py       # Published ONS input-output table (static)
 │       │   ├── scenarios.py          # Build historical scenarios from uk_data series
 │       │   ├── sweep.py              # Parameter sweeps + sensitivity analysis

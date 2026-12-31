@@ -14,7 +14,7 @@ simulation:
 # Agent populations and initialization
 agents:
   firms:
-    sample_size: 50000  # Number of firm agents (sampled from Companies House data)
+    sample_size: 50000  # Number of firm agents
     sampling_strategy: "stratified"  # "stratified" by sector/size or "random"
     sectors:  # Sector classifications (can map to SIC codes)
       - "agriculture"
@@ -37,6 +37,63 @@ agents:
       large: [250, 999999]
     entry_rate: 0.02  # Proportion of firms entering per period (gross)
     exit_threshold: -0.5  # Equity/assets ratio triggering bankruptcy
+    # UK employers measured from Companies House accounts for 2025, weighted to the
+    # official number of businesses of each size (calibration/firms.py). Employees and
+    # cash per employee (GBP) are at percentiles 1, 10, 25, 50, 75, 90, 99 and 99.9.
+    # Update with `companies_house_abm calibrate`.
+    profiles:
+      - sector: "agriculture"
+        share: 0.0126
+        employees: [2, 2, 2, 3, 6, 14, 99, 355]
+        cash: [0, 252, 2460, 12800, 49500, 138000, 679000, 2890000]
+      - sector: "manufacturing"
+        share: 0.0705
+        employees: [2, 2, 2, 5, 13, 33, 204, 861]
+        cash: [0, 408, 2330, 9320, 28200, 70200, 410000, 2470000]
+      - sector: "construction"
+        share: 0.1369
+        employees: [2, 2, 2, 3, 5, 11, 56, 286]
+        cash: [0, 322, 2200, 9350, 30400, 80600, 438000, 1660000]
+      - sector: "wholesale_retail"
+        share: 0.1408
+        employees: [2, 2, 2, 4, 7, 15, 86, 486]
+        cash: [0, 384, 1950, 7810, 25300, 66800, 375000, 1650000]
+      - sector: "transport"
+        share: 0.0291
+        employees: [2, 2, 2, 3, 7, 20, 151, 703]
+        cash: [0, 190, 1230, 5210, 17900, 52500, 359000, 1650000]
+      - sector: "hospitality"
+        share: 0.0795
+        employees: [2, 2, 3, 6, 12, 26, 192, 1120]
+        cash: [0, 204, 762, 2440, 6850, 17900, 148000, 818000]
+      - sector: "information_communication"
+        share: 0.069
+        employees: [2, 2, 2, 2, 4, 12, 76, 415]
+        cash: [0, 432, 2940, 12100, 36900, 96500, 589000, 2220000]
+      - sector: "financial"
+        share: 0.1115
+        employees: [2, 2, 2, 2, 3, 6, 100, 720]
+        cash: [0.265, 234, 1600, 8050, 32700, 106000, 838000, 4270000]
+      - sector: "professional_services"
+        share: 0.1972
+        employees: [2, 2, 2, 3, 6, 16, 189, 1100]
+        cash: [0, 292, 1960, 8870, 28700, 78000, 484000, 2240000]
+      - sector: "public_admin"
+        share: 0.0015
+        employees: [2, 2, 2, 3, 10, 30, 282, 888]
+        cash: [0, 228, 1220, 5130, 17500, 44700, 250000, 678000]
+      - sector: "education"
+        share: 0.0191
+        employees: [2, 2, 2, 4, 13, 30, 149, 579]
+        cash: [0, 241, 1260, 4730, 13300, 34700, 226000, 1130000]
+      - sector: "health"
+        share: 0.0513
+        employees: [2, 2, 2, 4, 17, 50, 302, 1040]
+        cash: [0, 287, 1430, 5110, 16500, 49200, 327000, 1500000]
+      - sector: "other_services"
+        share: 0.0809
+        employees: [2, 2, 2, 3, 5, 12, 84, 558]
+        cash: [0, 205, 1050, 4350, 16600, 53100, 392000, 2070000]
 
   households:
     count: 10000  # Number of household agents

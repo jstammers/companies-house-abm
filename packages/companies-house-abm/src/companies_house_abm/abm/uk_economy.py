@@ -39,6 +39,10 @@ class UKEconomyConfig:
     # Size of the simulation
     n_households: int = 4000
     n_firms: int = 400
+    #: With an exponent of 1, firms ten times as large are ten times as rare. Company
+    #: accounts give 1.07, but with 400 firms that puts a fifth of all jobs in one of
+    #: them, and the model then matches UK data less well. See docs/uk-economy.md.
+    firm_size_exponent: float = 1.6
 
     # Spending and income, measured
     gdp: float = 797_194.0  # GBP million per quarter
@@ -179,7 +183,7 @@ class UKEconomy:
         total = y * n
 
         # Households: jobs, pay, deposits, mortgages and shares in firms
-        weights = rng.pareto(1.6, f) + 1
+        weights = rng.pareto(c.firm_size_exponent, f) + 1
         weights /= weights.sum()
         self.job = rng.choice(f, size=n, p=weights)
         self.job[rng.random(n) < c.unemployment] = -1

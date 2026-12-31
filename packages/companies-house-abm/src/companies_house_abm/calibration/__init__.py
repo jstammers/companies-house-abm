@@ -8,8 +8,10 @@ Submodules:
 
 - :mod:`~companies_house_abm.calibration.from_data` — translate ONS/BoE/HMRC/Land
   Registry data into `ModelConfig` parameters (``calibrate_*``).
-- :mod:`~companies_house_abm.calibration.firm_profiles` — profile Companies House
-  firm accounts and fit per-sector distributions.
+- :mod:`~companies_house_abm.calibration.firms` — measure the sectors, sizes and
+  cash of UK firms from Companies House accounts, for `ModelConfig`.
+- :mod:`~companies_house_abm.calibration.firm_profiles` — load the accounts, and
+  describe them with a fitted distribution per sector and year.
 - :mod:`~companies_house_abm.calibration.input_output` — sector production
   relations from the published ONS input-output table.
 - :mod:`~companies_house_abm.calibration.scenarios` — build historical scenarios
@@ -25,6 +27,7 @@ source.
 from __future__ import annotations
 
 from companies_house_abm.calibration.firm_profiles import run_profile_pipeline
+from companies_house_abm.calibration.firms import calibrate_firms
 from companies_house_abm.calibration.from_data import (
     calibrate_banks,
     calibrate_government,
@@ -47,6 +50,7 @@ __all__ = [
     "SweepSummary",
     "build_uk_2013_2024",
     "calibrate_banks",
+    "calibrate_firms",
     "calibrate_government",
     "calibrate_households",
     "calibrate_housing",

@@ -173,6 +173,13 @@ Company-level financial reporting lives in `companies_house.analysis`.
 
 ## Firm Profiles
 
+### Firm Calibration
+
+::: companies_house_abm.calibration.firms
+    options:
+      show_root_heading: true
+      show_source: true
+
 ### Firm Distributions
 
 ::: companies_house_abm.calibration.firm_profiles

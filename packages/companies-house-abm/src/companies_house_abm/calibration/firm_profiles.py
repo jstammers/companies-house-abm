@@ -157,6 +157,13 @@ DEBT_COLUMNS: tuple[str, ...] = (
     "creditors_due_after_one_year",
 )
 
+#: Columns kept for profiling and for checking the others.
+OTHER_COLUMNS: tuple[str, ...] = (
+    "current_assets",
+    "staff_costs",
+    "profit_loss_for_period",
+)
+
 #: Candidate distribution families for scipy fitting.
 CANDIDATE_DISTRIBUTIONS: tuple[str, ...] = (
     "lognorm",
@@ -267,7 +274,11 @@ def load_accounts(
     drop_dormant: bool = True,
     drop_errors: bool = True,
 ) -> pl.LazyFrame:
-    """Load and clean Companies House accounts from a parquet file.
+    """Load Companies House accounts, with one row per company and year end.
+
+    A filing takes up several rows, because last year's figures are repeated next
+    to this year's and the profit and loss account is kept apart from the balance
+    sheet. Only this year's figures are kept, joined into one row.
 
     Args:
         path: Path to ``companies_house_accounts.parquet``.
@@ -275,52 +286,31 @@ def load_accounts(
         drop_errors: Exclude rows where the ``error`` column is non-null.
 
     Returns:
-        A lazy frame with cleaned data, financial year column, and
-        a derived ``debt`` column.
+        A lazy frame of the :data:`FIRM_FIELD_MAP`, :data:`DEBT_COLUMNS`
+        and :data:`OTHER_COLUMNS`, with ``financial_year`` and ``debt_total`` added.
     """
-    lf = pl.scan_parquet(path)
-
-    # Drop rows with errors.
-    # NOTE: cast to Utf8 first to work around a Polars predicate-pushdown
-    # bug where filtering `is_null()` on an all-null string column read
-    # from parquet raises a ShapeError.
+    values = [*FIRM_FIELD_MAP.values(), *DEBT_COLUMNS, *OTHER_COLUMNS]
+    accounts = pl.scan_parquet(path)
     if drop_errors:
-        lf = lf.with_columns(pl.col("error").cast(pl.Utf8)).filter(
+        # Cast first: Polars fails to filter on a text column that is all null.
+        accounts = accounts.with_columns(pl.col("error").cast(pl.Utf8)).filter(
             pl.col("error").is_null()
         )
-
-    # Drop dormant companies
     if drop_dormant:
-        lf = lf.filter(pl.col("company_dormant").is_null() | ~pl.col("company_dormant"))
-
-    # Clean date outliers: only keep balance_sheet_date in [1990, 2030]
-    lf = lf.filter(
-        pl.col("balance_sheet_date").is_not_null()
-        & (pl.col("balance_sheet_date").dt.year() >= 1990)
-        & (pl.col("balance_sheet_date").dt.year() <= 2030)
+        accounts = accounts.filter(~pl.col("company_dormant").fill_null(False))
+    return (
+        accounts.filter(
+            pl.col("period_end") == pl.col("balance_sheet_date"),
+            pl.col("balance_sheet_date").dt.year().is_between(1990, 2030),
+        )
+        .with_columns(pl.col(values).cast(pl.Float64, strict=False))
+        .group_by("company_id", "balance_sheet_date")
+        .agg(pl.col(values).max())
+        .with_columns(
+            _financial_year(pl.col("balance_sheet_date")),
+            debt_total=pl.sum_horizontal(DEBT_COLUMNS),
+        )
     )
-
-    # Derive financial year
-    lf = lf.with_columns(_financial_year(pl.col("balance_sheet_date")))
-
-    # Cast decimal columns to float for computation
-    decimal_cols = [
-        *FIRM_FIELD_MAP.values(),
-        *DEBT_COLUMNS,
-    ]
-    lf = lf.with_columns(
-        [pl.col(c).cast(pl.Float64, strict=False) for c in decimal_cols]
-    )
-
-    # Derive debt as sum of creditors columns
-    lf = lf.with_columns(
-        (
-            pl.col("creditors_due_within_one_year").fill_null(0.0)
-            + pl.col("creditors_due_after_one_year").fill_null(0.0)
-        ).alias("debt_total")
-    )
-
-    return lf
 
 
 # =====================================================================
@@ -348,71 +338,41 @@ def assign_sectors(
     accounts: pl.LazyFrame,
     sic_path: Path | None = None,
 ) -> pl.LazyFrame:
-    """Join SIC codes and assign sectors to accounts data.
-
-    If *sic_path* is provided it should point to a parquet or CSV with
-    at least ``companies_house_registered_number`` and ``sic_code``
-    columns.  When no SIC data is available, all firms are assigned to
-    ``"other_services"``.
+    """Add each company's sector, from its SIC code.
 
     Args:
         accounts: Lazy frame from :func:`load_accounts`.
-        sic_path: Optional path to SIC code lookup file.
+        sic_path: Parquet or CSV file with ``companies_house_registered_number``
+            and ``sic_code`` columns. Without it, every company is put in
+            ``"other_services"``.
 
     Returns:
-        The accounts frame with an added ``sector`` column.
+        The accounts with a ``sector`` column. Companies missing from the SIC file
+        are left out, because their sector is not known.
     """
-    if sic_path is not None and sic_path.exists():
-        logger.info("Loading SIC codes from %s", sic_path)
-        suffix = sic_path.suffix.lower()
-        if suffix == ".parquet":
-            sic_df = pl.scan_parquet(sic_path)
-        elif suffix == ".csv":
-            sic_df = pl.scan_csv(sic_path)
-        else:
-            msg = f"Unsupported SIC file format: {suffix}"
-            raise ValueError(msg)
-
-        # Expect columns: companies_house_registered_number, sic_code
-        sic_df = sic_df.select(
-            pl.col("companies_house_registered_number").cast(pl.Utf8),
-            pl.col("sic_code").cast(pl.Utf8),
-        )
-
-        # Map SIC codes to sectors
-        sic_sector_map = pl.DataFrame(
-            {
-                "sic_prefix": list(SIC_TO_SECTOR.keys()),
-                "sector": list(SIC_TO_SECTOR.values()),
-            }
-        ).lazy()
-
-        sic_df = sic_df.with_columns(
-            pl.col("sic_code").str.slice(0, 2).alias("sic_prefix")
-        )
-        sic_df = sic_df.join(sic_sector_map, on="sic_prefix", how="left")
-        sic_df = sic_df.with_columns(
-            pl.col("sector").fill_null("other_services")
-        ).select("companies_house_registered_number", "sector")
-
-        # Deduplicate SIC data (one sector per company)
-        sic_df = sic_df.unique(
-            subset=["companies_house_registered_number"], keep="first"
-        )
-
-        accounts = accounts.join(
-            sic_df,
-            on="companies_house_registered_number",
-            how="left",
-        )
-        accounts = accounts.with_columns(pl.col("sector").fill_null("other_services"))
-    else:
+    if sic_path is None or not sic_path.exists():
         logger.warning(
             "No SIC code file provided; assigning all firms to 'other_services'"
         )
-        accounts = accounts.with_columns(pl.lit("other_services").alias("sector"))
+        return accounts.with_columns(sector=pl.lit("other_services"))
 
-    return accounts
+    if sic_path.suffix.lower() == ".parquet":
+        codes = pl.scan_parquet(sic_path)
+    elif sic_path.suffix.lower() == ".csv":
+        codes = pl.scan_csv(sic_path, infer_schema=False)
+    else:
+        msg = f"Unsupported SIC file format: {sic_path.suffix}"
+        raise ValueError(msg)
+    # The number inside the accounts sometimes lacks its leading zeros, so match
+    # on company_id, which comes from the name of the filing.
+    sectors = codes.select(
+        company_id=pl.col("companies_house_registered_number").cast(pl.Utf8),
+        sector=pl.col("sic_code")
+        .cast(pl.Utf8)
+        .str.slice(0, 2)
+        .replace_strict(SIC_TO_SECTOR, default="other_services"),
+    ).unique("company_id", keep="first")
+    return accounts.join(sectors, on="company_id", how="inner")
 
 
 # =====================================================================

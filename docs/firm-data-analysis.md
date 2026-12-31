@@ -1,8 +1,58 @@
 # Firm Data Analysis
 
-The firm data analysis pipeline profiles Companies House accounts data,
-fits statistical distributions to key financial fields, and generates
-per-sector, per-year parameters for initialising firm agents in the ABM.
+Companies House accounts are used in two ways:
+
+- `calibrate` measures the firms that the simulation starts with.
+- `profile-firms` describes the accounts, with a fitted distribution for each sector,
+  year and field. The simulation does not read its output.
+
+## Firms in the simulation
+
+`Simulation` draws its firms from the `profiles` in `config/model_parameters.yml`: the
+share of firms in each sector, their number of employees, and their cash per employee.
+The stored profiles were measured from the accounts for 2025, so the model works without
+the accounts file. To measure them again, along with everything else:
+
+```bash
+companies_house_abm calibrate --output calibrated.yml
+companies_house_abm run-simulation --config calibrated.yml
+```
+
+This reads `data/companies_house_accounts.parquet` (from `companies-house build`) and
+`data/sic_codes.parquet` (from `ukd fetch-data`). If either is missing, firms keep their
+stored values.
+
+**The accounts miss most large companies.** Each company is weighted, so that every size
+band counts for as much as in the [official business
+population](https://www.gov.uk/government/statistics/business-population-estimates-2026):
+
+| Employees | In the accounts | UK employers | Covered |
+|---|---:|---:|---:|
+| 2–9 | 939,080 | 1,198,870 | 78% |
+| 10–49 | 145,120 | 225,215 | 64% |
+| 50–249 | 18,623 | 39,220 | 47% |
+| 250 or more | 1,655 | 8,355 | 20% |
+
+A company whose only employee is its director is not an employer. Companies without a
+known SIC code are left out of the table. The very largest employers are still missing
+after weighting: the weighted accounts hold 17 million jobs, against 24 million.
+
+**Some numbers of employees are wrong.** Companies enter an amount of money or their
+company number, or have a figure in thousands applied to their employees. Such counts are
+dropped (`measure_firms` in `calibration/firms.py` lists the rules).
+
+**What is not taken from the accounts:**
+
+- Turnover and pay. Only 1 to 3% of companies report them, and turnover includes goods
+  bought from other firms, which the model does not have.
+- Tangible assets. `capital` in the model limits how much a firm can produce, which these
+  do not measure.
+- Debt. The model charges no interest on it, so firms start without any.
+- Links between size and cash. They are drawn separately, and only half of companies
+  report cash.
+
+Better starting firms do not repair the model itself: see [why it gives unrealistic
+results](uk-economy.md#why-not-the-earlier-model).
 
 ## Overview
 
@@ -10,8 +60,7 @@ Companies House publishes annual accounts for millions of UK companies.
 These filings contain balance-sheet and (for larger companies)
 profit-and-loss data.  The `profile-firms` pipeline extracts the fields
 relevant to the [`Firm`][companies_house_abm.abm.agents.firm.Firm] agent
-and fits probability distributions so the simulation can draw
-statistically representative samples.
+and fits a probability distribution to each.
 
 ### Data Flow
 
@@ -20,7 +69,7 @@ companies_house_accounts.parquet
         │
         ▼
   ┌──────────────┐
-  │ Load & Clean │  Drop dormant, errors, date outliers
+  │ Load & Clean │  One row per company and year; no dormant companies or errors
   └──────┬───────┘
          │
          ▼
@@ -71,7 +120,8 @@ Classification) codes mapped to the 13-sector taxonomy used by the ABM
 
 If a SIC code lookup file is provided (as a CSV or parquet with
 `companies_house_registered_number` and `sic_code` columns), sectors are
-joined.  Otherwise all firms default to `other_services`.
+joined, and companies missing from it are left out.  Without a lookup file
+all firms default to `other_services`.
 
 SIC codes can be obtained from the [Companies House bulk data
 product](http://download.companieshouse.gov.uk/en_output.html).

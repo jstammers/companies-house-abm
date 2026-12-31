@@ -18,10 +18,11 @@ The model draws on four streams of economic thought:
 Firms are the core productive agents.  Each holds a balance sheet initialised from Companies House XBRL data and executes the following steps each period:
 
 1. **Plan production** — target output equals expected sales plus an inventory replenishment buffer.
-2. **Set price** — a markup over unit labour cost, adapted in response to excess demand.
-3. **Determine labour demand** — vacancies are posted if more workers are needed.
-4. **Produce** — output is the minimum of desired production, labour capacity and physical capital.
-5. **Update financials** — revenue is recorded, wages paid, profit and equity updated.  Firms whose equity-to-capital ratio falls below a threshold go bankrupt.
+2. **Set price** — a markup over the wages in one unit of output, adapted in response to excess demand.
+3. **Determine labour demand** — vacancies are posted if more workers are needed, and workers are laid off if fewer are.
+4. **Produce** — output is the minimum of desired production, labour capacity and physical capital.  Each worker makes a fixed quantity, which differs between firms and does not grow.
+5. **Update financials** — revenue is recorded, wages paid, profit and equity updated.  Firms whose equity-to-capital ratio falls below a threshold go bankrupt, and their workers lose their jobs.
+6. **Pay out profits** — profit after tax goes to households in equal parts, because the model does not say who owns firms.  Rent and mortgage interest are paid out in the same way.
 
 Key attributes: `sector`, `employees`, `turnover`, `capital`, `cash`, `debt`, `equity`, `markup`, `inventory`.
 
@@ -29,7 +30,7 @@ Key attributes: `sector`, `employees`, `turnover`, `capital`, `cash`, `debt`, `e
 
 Households supply labour, consume goods, and participate in the housing market.  Each period:
 
-1. **Receive income** — wages if employed, transfer income if not.
+1. **Receive income** — wages if employed, transfer income if not, and profits and rents paid out in the last period.
 2. **Make housing payment** — mortgage amortisation (if owner) or rent payment (if renter).
 3. **Consume** — a consumption function combining a fraction of remaining income (MPC) and a small draw on wealth.
 4. **Save** — unspent income accumulates as deposits/wealth.
@@ -64,22 +65,23 @@ where $\rho$ is the smoothing parameter, $\pi^*$ the inflation target, $\pi_t$ o
 
 ### Government
 
-The government collects corporate and income taxes, spends a fraction of GDP, and pays unemployment benefits.  A fiscal rule adjusts spending when the deficit-to-GDP ratio deviates from a target.
+The government collects corporate and income taxes, spends a fraction of GDP, and pays unemployment benefits.  A fiscal rule lowers the next period's spending when the deficit is above its target share of GDP, and raises it when the deficit is below.
 
 ## Markets
 
 ### Goods Market
 
-Firms post prices and supply goods from inventory.  Demand comes from household consumption and government spending.  Demand is allocated across firms in proportion to **price competitiveness** (lower-priced firms attract a larger share).  After clearing, firms observe their individual excess-demand signal and adjust their markup accordingly.
+Firms post prices and supply goods from inventory.  Demand comes from household consumption and government spending.  Demand is allocated across firms in proportion to their **stock** and **price competitiveness** (lower-priced firms attract a larger share).  Buyers who find a firm sold out go on to the others, and keep their money if everything is sold out.  After clearing, firms observe their individual excess-demand signal and adjust their markup accordingly.
 
 ### Labour Market
 
 Matching occurs with frictions:
 
-1. **Exogenous separations** — each period a fraction of employed workers lose their jobs.
-2. **Vacancy posting** — firms post vacancies based on production plans.
-3. **Job search** — unemployed households search with a configurable intensity.
-4. **Matching** — seekers are matched to vacancies with a probability controlled by matching efficiency.  Wages are a sticky blend of the firm's offered wage and the economy-wide average.
+1. **Layoffs** — firms lay off the workers they do not need, and failed firms all of them.
+2. **Exogenous separations** — each period a fraction of employed workers lose their jobs.
+3. **Vacancy posting** — firms post vacancies based on production plans.
+4. **Job search** — unemployed households search with a configurable intensity.
+5. **Matching** — seekers are matched to vacancies with a probability controlled by matching efficiency.  Wages are a sticky blend of the firm's offered wage and the economy-wide average.
 
 ### Credit Market
 
@@ -107,15 +109,15 @@ Each simulation period follows this 16-step sequence:
 3. Banks update lending rates **and mortgage rates** from the new policy rate.
 4. Credit market clears (firms borrow, defaults processed).
 5. Firms step (plan, price, labour demand, produce, financials).
-6. Labour market clears (separations, matching).
+6. Labour market clears (layoffs, separations, matching).
 7. **Banks assess foreclosures** (mortgages in arrears).
 8. Households step (income, **housing payment**, consumption, saving).
 9. **Households make buy/sell decisions** (buy-vs-rent comparison, owner sell probability).
 10. **Housing market clears** (bilateral matching, mortgage origination).
 11. Government calculates spending.
-12. Goods market clears (demand allocated, markup adaptation).
-13. Taxes collected (corporate and income).
-14. Government ends period (deficit, debt).
+12. Goods market clears (demand allocated, markup adaptation).  The value of sales is GDP: firms buy nothing from each other, so it is also value added.
+13. Taxes collected (corporate and income), then profits, rents and interest paid out.
+14. Government ends period (deficit, debt) and sets its next spending ratio.
 15. Central bank observes inflation and output gap.
 16. Banks step (income calculation, capital update).
 

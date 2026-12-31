@@ -7,6 +7,7 @@ employment and investment decisions each period.
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING
 
 from mesa import Agent, Model
@@ -26,6 +27,8 @@ class Firm(Agent):
         sector: Industry sector the firm operates in.
         employees: Number of employees.
         wage_bill: Total wage costs per period.
+        wage_rate: Average pay per worker, and the wage offered to new ones.
+        productivity: Quantity one worker makes per period.
         turnover: Revenue from sales.
         price: Unit price for the firm's output.
         output: Quantity produced.
@@ -69,7 +72,11 @@ class Firm(Agent):
         self.profit: float = 0.0
         self.markup: float = behavior.price_markup if behavior else 0.15
         self.vacancies: int = 0
+        self.layoffs: int = 0
         self.wage_rate: float = (wage_bill / employees) if employees > 0 else 0.0
+        self.productivity: float = (
+            turnover / employees if employees > 0 and turnover > 0 else 1.0
+        )
         self.desired_production: float = self.output
         self.bankrupt: bool = False
 
@@ -110,43 +117,29 @@ class Firm(Agent):
         self.desired_production = max(desired, 0.0)
 
     def _set_price(self) -> None:
-        """Set the output price as a markup over unit cost.
+        """Set the output price as a markup over the wages in one unit of output."""
+        if self.wage_rate > 0:
+            self.price = self.wage_rate / self.productivity * (1 + self.markup)
 
-        The guard uses ``wage_bill`` as a meaningful scale: output must cover
-        at least 1 % of the wage bill before we recompute the price.  This
-        prevents near-zero floating-point output (which can arise when
-        ``desired_production`` rounds to ~0) from driving unit costs to
-        astronomical values via the 1e-9 numerical floor.
-        """
-        min_output = max(self.wage_bill * 0.01, 1e-6)
-        if self.output >= min_output:
-            unit_cost = self.wage_bill / self.output
-            self.price = unit_cost * (1 + self.markup)
+    @property
+    def _capacity(self) -> float:
+        """The most that the firm's capital can produce in one period."""
+        utilization = (
+            self._behavior.capacity_utilization_target if self._behavior else 0.85
+        )
+        return self.capital * utilization
 
     def _determine_labour_demand(self) -> None:
-        """Calculate how many workers are needed for desired production."""
-        if self.employees > 0:
-            labour_productivity = self.output / self.employees
-        else:
-            labour_productivity = 1.0
-
-        desired_employees = int(
-            self.desired_production / max(labour_productivity, 1e-9)
-        )
-        self.vacancies = max(desired_employees - self.employees, 0)
+        """Calculate how many workers to hire or lay off for desired production."""
+        planned = min(self.desired_production, self._capacity)
+        needed = math.ceil(planned / self.productivity - 1e-9)
+        self.vacancies = max(needed - self.employees, 0)
+        self.layoffs = max(self.employees - needed, 0)
 
     def _produce(self) -> None:
         """Produce output using available labour and capital."""
-        if self.employees > 0:
-            labour_productivity = self.output / max(self.employees, 1)
-        else:
-            labour_productivity = 1.0
-
-        capacity = self.capital * (
-            self._behavior.capacity_utilization_target if self._behavior else 0.85
-        )
-        labour_output = self.employees * labour_productivity
-        self.output = min(self.desired_production, labour_output, capacity)
+        labour_output = self.employees * self.productivity
+        self.output = min(self.desired_production, labour_output, self._capacity)
         self.inventory += self.output
 
     def _update_financials(self) -> None:
@@ -179,6 +172,21 @@ class Firm(Agent):
             )
             if ratio < threshold:
                 self.bankrupt = True
+
+    def pay_out_profit(self, tax: float) -> float:
+        """Pay *tax* on this period's profit, and the rest to the firm's owners.
+
+        Args:
+            tax: Corporate tax due.
+
+        Returns:
+            The amount paid to the owners. A firm keeps what it needs to stay out
+            of debt.
+        """
+        dividend = max(min(self.profit - tax, self.cash - tax), 0.0)
+        self.cash -= tax + dividend
+        self.equity -= tax + dividend
+        return dividend
 
     # ------------------------------------------------------------------
     # Markup adaptation
@@ -246,21 +254,28 @@ class Firm(Agent):
 
         Args:
             count: Number of workers to hire.
-            wage: Wage rate per worker.
+            wage: Wage per new worker. The pay of the others does not change.
         """
         self.employees += count
-        self.wage_rate = wage
-        self.wage_bill = self.employees * self.wage_rate
+        self.wage_bill += count * wage
+        self.wage_rate = self.wage_bill / self.employees
         self.vacancies = max(self.vacancies - count, 0)
 
-    def fire(self, count: int) -> None:
+    def fire(self, count: int, wage: float | None = None) -> None:
         """Lay off *count* workers.
 
         Args:
             count: Number of workers to fire.
+            wage: Wage of each of them. Defaults to the firm's average.
         """
-        self.employees = max(self.employees - count, 0)
-        self.wage_bill = self.employees * self.wage_rate
+        count = min(count, self.employees)
+        self.employees -= count
+        self.layoffs = max(self.layoffs - count, 0)
+        if self.employees == 0:
+            self.wage_bill = 0.0  # keep the wage rate, to offer to new workers
+            return
+        self.wage_bill -= count * (self.wage_rate if wage is None else wage)
+        self.wage_rate = self.wage_bill / self.employees
 
     # ------------------------------------------------------------------
     # State reporting

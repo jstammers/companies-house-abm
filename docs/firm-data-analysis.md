@@ -51,8 +51,8 @@ dropped (`measure_firms` in `calibration/firms.py` lists the rules).
 - Links between size and cash. They are drawn separately, and only half of companies
   report cash.
 
-Better starting firms do not repair the model itself: see [why it gives unrealistic
-results](uk-economy.md#why-not-the-earlier-model).
+Realistic starting firms do not make the model ready for policy work: see [what it still
+cannot do](uk-economy.md#why-not-the-earlier-model).
 
 ## Overview
 

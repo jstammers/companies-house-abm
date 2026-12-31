@@ -65,6 +65,8 @@ class Bank(Agent):
         self.mortgage_book: float = 0.0
         self.mortgage_npl: float = 0.0
         self.mortgage_rate: float = 0.04
+        #: Rate to charge whatever the policy rate, for runs that follow real data
+        self.observed_mortgage_rate: float | None = None
         self.mortgage_count: int = 0
 
         self._config = config
@@ -244,8 +246,12 @@ class Bank(Agent):
         """Set the mortgage rate based on the policy rate.
 
         Args:
-            policy_rate: Current central bank policy rate.
+            policy_rate: Current central bank policy rate.  Not used if there is an
+                ``observed_mortgage_rate``.
         """
+        if self.observed_mortgage_rate is not None:
+            self.mortgage_rate = self.observed_mortgage_rate
+            return
         spread = (
             self._mortgage_config.mortgage_spread if self._mortgage_config else 0.015
         )

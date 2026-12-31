@@ -197,6 +197,21 @@ Housing-specific parameters in the UI:
 - **Max DTI** — Maximum debt-to-income multiple (2.0–7.0)
 - **Search intensity** — Properties visited per buyer per period (1–50)
 
+### Historical Simulation
+
+`companies_house_abm housing simulate-historical` runs the UK from 2013 to 2024. Wages,
+Bank Rate, mortgage rates and changes in the rules come from the period.
+
+**Do not rely on its house prices.** In the simulation they stay about level (×0.97),
+while real ones rose by 70%. Known reasons:
+
+- The value of each home is set at the start and never changes. Homes are always listed at
+  5% above it, whatever buyers earn, so prices cannot rise.
+- Buyers' yearly income is taken as 12 times their quarterly wage, which lets them borrow
+  three times too much.
+- One month of rent or mortgage is charged per quarter.
+- `transaction_cost` is not used, so changes in stamp duty have no effect.
+
 ### Calibration from Live Data
 
 ```python

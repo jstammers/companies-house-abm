@@ -46,6 +46,7 @@ class LaborMarket(BaseMarket):
         self._firms: list[Firm] = []
         self._households: list[Household] = []
         self._rng: np.random.Generator | None = None
+        self._employers: dict[str, Firm] = {}
 
     def set_agents(
         self,
@@ -67,25 +68,45 @@ class LaborMarket(BaseMarket):
     def clear(self, rng: Generator | None = None) -> dict[str, Any]:  # noqa: ARG002
         """Clear the labor market.
 
-        1. Exogenous separations.
-        2. Firms post vacancies (already set by their step).
-        3. Unemployed households search.
-        4. Match job-seekers to vacancies.
-        5. Update wages.
+        1. Firms lay off workers they do not need, and failed firms all of them.
+        2. Exogenous separations.
+        3. Firms post vacancies (already set by their step).
+        4. Unemployed households search.
+        5. Match job-seekers to vacancies.
+        6. Update wages.
 
         Returns:
             Aggregate labour market outcomes.
         """
+        self.total_separations = 0
+        self._employers = {str(firm.unique_id): firm for firm in self._firms}
+        self._layoffs()
         self._exogenous_separations()
         matches = self._match()
         self.total_matches = matches
         self._update_statistics()
         return self.get_state()
 
+    def _layoffs(self) -> None:
+        """Lay off the workers that firms no longer need, chosen at random."""
+        leaving = {
+            name: firm.employees if firm.bankrupt else firm.layoffs
+            for name, firm in self._employers.items()
+        }
+        if not any(leaving.values()):
+            return
+        workers = [h for h in self._households if h.employed]
+        if self._rng is not None:
+            workers = [workers[i] for i in self._rng.permutation(len(workers))]
+        for household in workers:
+            employer = household.employer_id or ""
+            if leaving.get(employer, 0) > 0:
+                leaving[employer] -= 1
+                self._separate(household)
+
     def _exogenous_separations(self) -> None:
         """Randomly separate some employed workers from their firms."""
         sep_rate = self._config.separation_rate if self._config else 0.05
-        self.total_separations = 0
 
         for hh in self._households:
             if not hh.employed:
@@ -99,11 +120,9 @@ class LaborMarket(BaseMarket):
 
     def _separate(self, household: Household) -> None:
         """Separate a household from their employer."""
-        if household.employer_id:
-            for firm in self._firms:
-                if str(firm.unique_id) == household.employer_id:
-                    firm.fire(1)
-                    break
+        firm = self._employers.get(household.employer_id or "")
+        if firm is not None:
+            firm.fire(1, household.wage)
         household.become_unemployed()
         self.total_separations += 1
 

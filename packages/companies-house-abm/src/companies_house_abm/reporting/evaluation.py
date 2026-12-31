@@ -192,7 +192,7 @@ def compute_simulation_stats(
         - ``unemployment_mean`` — mean unemployment rate.
         - ``inflation_mean``  — mean quarterly inflation rate.
         - ``inflation_std``   — sample std dev of quarterly inflation rate.
-        - ``government_debt_gdp`` — mean government debt / GDP ratio
+        - ``government_debt_gdp`` — mean government debt / annual GDP ratio
           (normalised by ``gdp_coverage``).
         - ``wage_share``      — mean labour-income share of GDP
           (normalised by ``gdp_coverage``).
@@ -238,7 +238,10 @@ def compute_simulation_stats(
     # the full economy (e.g. if only 85.7% of sectors are modelled, simulated
     # GDP is ~85.7% of real GDP, inflating debt/GDP by ~1/0.857).
     _cov = gdp_coverage if gdp_coverage > 0 else 1.0
-    debt_gdp_pairs = [(r.government_debt / r.gdp) / _cov for r in records if r.gdp > 0]
+    # GDP is recorded per quarter, but debt is compared with a year of it.
+    debt_gdp_pairs = [
+        r.government_debt / (4 * r.gdp) / _cov for r in records if r.gdp > 0
+    ]
     mean_debt_gdp = (
         sum(debt_gdp_pairs) / len(debt_gdp_pairs) if debt_gdp_pairs else float("nan")
     )

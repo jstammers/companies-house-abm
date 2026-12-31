@@ -45,7 +45,7 @@ def _make_result(
     """Build a synthetic SimulationResult with steady state statistics."""
     records: list[PeriodRecord] = []
     gdp = gdp_start
-    debt = gdp * debt_gdp
+    debt = 4 * gdp * debt_gdp  # debt is compared with a year of GDP
 
     for i in range(n):
         records.append(
@@ -64,7 +64,7 @@ def _make_result(
             )
         )
         gdp *= 1 + gdp_growth
-        debt = gdp * debt_gdp
+        debt = 4 * gdp * debt_gdp
 
     return SimulationResult(records=records)
 

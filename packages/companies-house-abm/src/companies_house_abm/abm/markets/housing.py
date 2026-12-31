@@ -278,6 +278,7 @@ class HousingMarket(BaseMarket):
         )
 
         # Update buyer state
+        rent = buyer.rent
         buyer.wealth -= deposit
         buyer.tenure = "owner_occupier"
         buyer.property_id = prop.property_id
@@ -292,6 +293,7 @@ class HousingMarket(BaseMarket):
                 if seller.property_id == prop.property_id:
                     seller.property_id = None
                     seller.tenure = "renter"
+                    seller.rent = rent  # moves into the home that the buyer left
                     seller.housing_wealth = 0.0
                     # Clear seller's mortgage on this property
                     if (
@@ -305,11 +307,7 @@ class HousingMarket(BaseMarket):
                             if str(b.unique_id) == bank_id:
                                 b.record_mortgage_repayment(remaining)
                                 break
-                        self._mortgages = [
-                            m
-                            for m in self._mortgages
-                            if m.mortgage_id != seller.mortgage.mortgage_id
-                        ]
+                        self._mortgages.remove(seller.mortgage)
                         seller.mortgage = None
 
         return loan_needed

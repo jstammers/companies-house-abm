@@ -81,8 +81,45 @@ class TestFirm:
         firm.vacancies = 3
         firm.hire(2, 12_000.0)
         assert firm.employees == 7
-        assert firm.wage_rate == 12_000.0
+        assert firm.wage_bill == 74_000.0  # the other five are still paid 10,000
         assert firm.vacancies == 1
+
+    def test_output_follows_the_number_of_workers(self):
+        firm = Firm(
+            _model(), employees=10, wage_bill=500.0, turnover=1000.0, capital=1e6
+        )
+        firm.turnover = 2000.0  # demand doubles
+        firm._plan_production()
+        firm.hire(10, 50.0)
+        firm._produce()
+        assert firm.output == 2000.0
+        firm.fire(19)
+        firm._produce()
+        assert firm.output == 100.0
+
+    def test_unneeded_workers_are_laid_off(self):
+        firm = Firm(_model(), employees=10, turnover=1000.0, capital=1e6)
+        firm.desired_production = 550.0
+        firm._determine_labour_demand()
+        assert (firm.layoffs, firm.vacancies) == (4, 0)
+
+    def test_does_not_hire_more_than_its_capital_can_use(self):
+        firm = Firm(_model(), employees=10, turnover=1000.0, capital=2000.0)
+        firm.desired_production = 5000.0
+        firm._determine_labour_demand()
+        assert firm.vacancies == 7  # 85% of 2,000 is 17 workers' output
+
+    def test_profit_after_tax_is_paid_out(self):
+        firm = Firm(_model(), capital=500.0, cash=300.0, equity=800.0)
+        firm.profit = 100.0
+        assert firm.pay_out_profit(tax=20.0) == 80.0
+        assert (firm.cash, firm.equity) == (200.0, 700.0)
+
+    def test_firm_in_debt_pays_out_nothing(self):
+        firm = Firm(_model(), cash=-50.0)
+        firm.profit = 100.0
+        assert firm.pay_out_profit(tax=20.0) == 0.0
+        assert firm.cash == -70.0
 
     def test_fire(self):
         firm = Firm(_model(), employees=10, wage_bill=100_000.0)
@@ -496,6 +533,17 @@ class TestGovernment:
         gov.gdp_estimate = 1_000_000.0
         spending = gov.calculate_spending()
         assert spending == 400_000.0
+
+    def test_spending_moves_against_the_deficit(self):
+        cfg = FiscalRuleConfig(
+            spending_gdp_ratio=0.40, deficit_target=0.03, deficit_adjustment_speed=0.1
+        )
+        for deficit, expected in ((-130.0, 0.39), (-30.0, 0.40), (70.0, 0.41)):
+            gov = Government(_model(), fiscal_rule=cfg)
+            gov.gdp_estimate = 1000.0
+            gov.deficit = deficit  # negative when spending is above revenue
+            gov.step()
+            assert abs(gov.calculate_spending() - 1000 * expected) < 1e-9
 
     def test_pay_unemployment_benefit(self):
         transfers = TransfersConfig(unemployment_benefit_ratio=0.5)

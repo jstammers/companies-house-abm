@@ -56,6 +56,19 @@ and the spending rate then follow from the accounts.
 and lending margins. These are round numbers and have not been checked against a
 source.
 
+**Firm sizes** follow a power law. Company accounts give it an exponent of 1.07, but
+the model uses 1.6, which is more even. With only 400 firms, the measured figure puts a
+fifth of all jobs in one firm, and what happens to that firm moves the whole economy.
+Average distance from the UK facts below, over 200 runs (lower is better):
+
+| Firm sizes | 1997–2012 | 2013–2026 |
+|---|---:|---:|
+| 1.6 (used) | 2.07 ± 0.06 | 3.52 ± 0.26 |
+| 1.07, measured | 2.17 ± 0.07 | 3.98 ± 0.31 |
+| 1.07, behaviour fitted again | 2.27 ± 0.07 | 3.84 ± 0.25 |
+
+Set `UKEconomyConfig(firm_size_exponent=1.07)` to study large firms.
+
 **Fitted:** the 17 parameters in `calibration/uk_economy.py`, `SEARCH`.
 
 ## Does it behave like the UK?

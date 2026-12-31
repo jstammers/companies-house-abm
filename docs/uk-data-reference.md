@@ -98,6 +98,11 @@
       show_root_heading: true
       show_source: true
 
+::: uk_data.adapters.regional
+    options:
+      show_root_heading: true
+      show_source: true
+
 ::: uk_data.adapters.ons_models
     options:
       show_root_heading: true

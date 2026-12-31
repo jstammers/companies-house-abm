@@ -6,7 +6,6 @@ and must satisfy regulatory capital and reserve requirements.
 
 from __future__ import annotations
 
-import random
 from typing import TYPE_CHECKING
 
 from mesa import Agent, Model
@@ -287,25 +286,25 @@ class Bank(Agent):
         if loan_amount <= 0:
             return True  # cash purchase, no mortgage needed
 
-        max_ltv = self._mortgage_config.max_ltv if self._mortgage_config else 0.90
+        if loan_amount > self.max_ltv * property_value:
+            return False
+        return loan_amount <= self.max_loan(annual_income)
+
+    @property
+    def max_ltv(self) -> float:
+        """Largest loan as a share of the value of the home."""
+        return self._mortgage_config.max_ltv if self._mortgage_config else 0.90
+
+    def max_loan(self, annual_income: float) -> float:
+        """Return the largest mortgage that a borrower's income allows.
+
+        It is limited by the debt-to-income cap, and by a stress test: payments at
+        the current rate plus a buffer must stay below 40% of gross income.
+        """
         max_dti = self._mortgage_config.max_dti if self._mortgage_config else 4.5
         stress_buffer = (
             self._mortgage_config.stress_test_buffer if self._mortgage_config else 0.03
         )
-
-        # LTV check
-        ltv = loan_amount / property_value
-        if ltv > max_ltv:
-            return False
-
-        # DTI check
-        if annual_income <= 0:
-            return False
-        dti = loan_amount / annual_income
-        if dti > max_dti:
-            return False
-
-        # Affordability stress test: can they pay at rate + buffer?
         stressed_rate = self.mortgage_rate + stress_buffer
         monthly_rate = stressed_rate / 12.0
         term = (
@@ -313,13 +312,24 @@ class Bank(Agent):
         )
         if monthly_rate > 0:
             factor = (1.0 + monthly_rate) ** term
-            stressed_payment = loan_amount * monthly_rate * factor / (factor - 1.0)
+            payment_per_pound = monthly_rate * factor / (factor - 1.0)
         else:
-            stressed_payment = loan_amount / term
+            payment_per_pound = 1.0 / term
+        affordable = 0.40 * annual_income / 12.0 / payment_per_pound
+        return max(min(max_dti * annual_income, affordable), 0.0)
 
-        monthly_income = annual_income / 12.0
-        # Affordability: stressed payment should be < 40% of gross monthly income
-        return stressed_payment < monthly_income * 0.40
+    def reprice(self, mortgage: Mortgage) -> None:
+        """Charge the current rate on a mortgage that is not in a fixed period."""
+        fixed = self._mortgage_config.fixed_rate_period if self._mortgage_config else 24
+        elapsed = mortgage.term_months - mortgage.remaining_months
+        if mortgage.rate_type == "variable" or (elapsed > 0 and elapsed % fixed == 0):
+            mortgage.reset_rate(self.mortgage_rate)
+
+    def update_mortgages(self, mortgages: list[Mortgage]) -> None:
+        """Bring the mortgage totals in line with what borrowers owe."""
+        self.mortgage_book = sum(m.outstanding for m in mortgages)
+        self.mortgage_npl = sum(m.outstanding for m in mortgages if m.in_arrears)
+        self.mortgage_count = len(mortgages)
 
     def originate_mortgage(
         self,
@@ -352,7 +362,7 @@ class Bank(Agent):
         if self._mortgage_config:
             rate_type = (
                 "fixed"
-                if random.random() < self._mortgage_config.fixed_rate_share
+                if self.random.random() < self._mortgage_config.fixed_rate_share
                 else "variable"
             )
 
@@ -393,24 +403,6 @@ class Bank(Agent):
             self._mortgage_config.foreclosure_threshold if self._mortgage_config else 3
         )
         return mortgage.in_arrears and mortgage.arrears_months >= threshold
-
-    def record_mortgage_default(self, amount: float) -> None:
-        """Record a mortgage default.
-
-        Args:
-            amount: Outstanding balance of the defaulted mortgage.
-        """
-        self.mortgage_npl += amount
-        self.mortgage_book = max(self.mortgage_book - amount, 0.0)
-        self.mortgage_count = max(self.mortgage_count - 1, 0)
-
-    def record_mortgage_repayment(self, amount: float) -> None:
-        """Record a mortgage principal repayment.
-
-        Args:
-            amount: The principal portion repaid.
-        """
-        self.mortgage_book = max(self.mortgage_book - amount, 0.0)
 
     # ------------------------------------------------------------------
     # State reporting

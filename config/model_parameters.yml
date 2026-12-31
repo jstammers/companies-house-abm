@@ -207,14 +207,10 @@ markets:
     transaction_cost: 0.05  # Stamp duty + fees as fraction of price
     maintenance_cost: 0.01  # Annual maintenance as fraction of value
     rental_yield: 0.045  # Average gross rental yield
-    # Calibrated to produce months-of-supply ≈ 3–4.  At sell_prob = 1.5 %
-    # and 3 200 owners, ≈ 48 new listings/period.  Steady-state MoS = 3.5
-    # requires transactions ≈ 30/period: T = N / (1 + MoS/max_months) = 48 / 1.58.
-    max_active_buyers: 33
-    # Cap deposit at 30 % of purchase price so recently-sold households
-    # (who may hold full sale proceeds as liquid wealth) do not cash-purchase
-    # and drive average LTV toward 0 %.
-    max_deposit_fraction: 0.30
+    search_share: 0.05  # Share of willing buyers who look for a home in a period
+    # Price that buyers have in mind (Baptista et al. 2016, equation 3)
+    desired_price_to_income: 4.5  # In years of household income
+    desired_price_spread: 0.5  # Std dev of its logarithm between buyers
 
   interbank:
     active: true  # Whether interbank market operates

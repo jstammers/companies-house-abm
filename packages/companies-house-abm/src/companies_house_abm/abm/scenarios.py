@@ -54,6 +54,7 @@ class HistoricalScenario:
         start_quarter: Calendar quarter of period 0 (e.g. ``"2013Q1"``).
         n_periods: Number of quarterly periods to simulate.
         initial_average_price: UK average house price at the start.
+        initial_pay_level: Pay at the start, as a share of pay in the model's settings.
         bank_rate_path: End-of-quarter Bank Rate as decimal fractions.
         mortgage_rate_path: Effective mortgage rate as decimal fractions.
         income_growth_path: Quarter-on-quarter nominal earnings growth
@@ -76,6 +77,7 @@ class HistoricalScenario:
     actual_hpi: list[float] = field(default_factory=list)
     actual_transactions: list[int] = field(default_factory=list)
     data_quality: dict[str, str] = field(default_factory=dict)
+    initial_pay_level: float = 1.0
 
     @property
     def quarter_labels(self) -> list[str]:

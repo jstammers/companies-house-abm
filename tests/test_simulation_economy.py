@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import statistics
 from dataclasses import replace
 
 import pytest
@@ -77,7 +78,7 @@ def test_seller_of_a_home_is_paid() -> None:
     assert (seller.tenure, buyer.tenure) == ("renter", "owner_occupier")
 
 
-def test_bank_forecloses_after_missed_payments() -> None:
+def test_repossessed_home_is_sold_to_repay_the_bank() -> None:
     simulation = Simulation.from_config()
     simulation.initialize_agents()
     home = next(p for p in simulation.properties if p.owner_id)
@@ -93,10 +94,65 @@ def test_bank_forecloses_after_missed_payments() -> None:
     )
     owner.mortgage = mortgage
     simulation.mortgages.append(mortgage)
-    for _ in range(3):
-        mortgage.record_missed_payment()
+    mortgage.record_missed_payment()  # three months
 
     assert simulation._process_foreclosures() == 1
-    assert owner.tenure == "renter"
-    assert home.owner_id is None
-    assert simulation.housing_market._mortgages == []
+    assert simulation._process_foreclosures() == 0  # not twice
+    assert (owner.tenure, owner.property_id) == ("renter", None)
+    assert home.on_market
+
+    buyer = next(h for h in simulation.households if h.rent > 0 and h.employed)
+    buyer.wealth, had, price = 10 * home.asking_price, owner.wealth, home.asking_price
+    simulation.housing_market._attempt_transaction(buyer, home, annual_income=price)
+    assert owner.wealth == pytest.approx(had + price - 100_000.0)
+    assert owner.mortgage is None
+    assert simulation.mortgages == []
+
+
+def _house_price(rate: float, pay: float = 1.0) -> float:
+    """Return the average price after five years, over a few runs."""
+    prices = []
+    for seed in (1, 2, 3):
+        config = load_config()
+        config = replace(config, simulation=replace(config.simulation, seed=seed))
+        simulation = Simulation(config)
+        simulation.initialize_agents()
+        for bank in simulation.banks:
+            bank.observed_mortgage_rate = rate
+        for household in simulation.households:
+            household.wage *= pay
+        for firm in simulation.firms:
+            firm.wage_rate *= pay
+            firm.wage_bill *= pay
+        prices.append(simulation.run(periods=20).records[-1].average_house_price)
+    return statistics.mean(prices)
+
+
+def test_house_prices_follow_pay_and_mortgage_rates() -> None:
+    usual = _house_price(0.035)
+    assert _house_price(0.035, pay=1.3) > 1.05 * usual
+    assert _house_price(0.08) < 0.95 * usual
+
+
+def test_buyers_pay_transaction_costs_to_the_government() -> None:
+    simulation = Simulation.from_config()
+    simulation.initialize_agents()
+    for _ in range(3):
+        simulation.step()
+    market = simulation.housing_market
+    assert market.transaction_costs > 0
+    gross = sum(h.income + h.housing_payment for h in simulation.households)
+    taxes = 0.20 * gross + market.transaction_costs
+    assert simulation.government.tax_revenue > 0.999 * taxes
+
+
+def test_banks_know_what_borrowers_still_owe() -> None:
+    simulation = Simulation.from_config()
+    simulation.initialize_agents()
+    for _ in range(8):
+        simulation.step()
+    simulation._update_mortgages()
+    owed = sum(m.outstanding for m in simulation.mortgages)
+    lent = sum(m.principal for m in simulation.mortgages)
+    assert 0 < owed < lent
+    assert sum(b.mortgage_book for b in simulation.banks) == pytest.approx(owed)

@@ -6,6 +6,12 @@ the goods or labour markets, the housing market does **not** clear to
 equilibrium.  Buyers and sellers are matched bilaterally, prices
 adjust sluggishly through aspiration-level adaptation, and persistent
 imbalances between supply and demand are the norm.
+
+Sellers ask a little more than their home is worth and lower the price while it
+does not sell.  After each period all homes are revalued by how far the sales were
+above or below the values of the homes sold, like an index of house prices.  So
+prices rise when homes sell quickly and fall when buyers cannot pay, and it does not
+matter whether the homes sold were cheap or expensive ones.
 """
 
 from __future__ import annotations
@@ -14,6 +20,11 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from companies_house_abm.abm.config import (
+    MONTHS_PER_PERIOD,
+    PERIODS_PER_YEAR,
+    HousingMarketConfig,
+)
 from companies_house_abm.abm.markets.base import BaseMarket
 
 if TYPE_CHECKING:
@@ -25,7 +36,9 @@ if TYPE_CHECKING:
     from companies_house_abm.abm.agents.household import Household
     from companies_house_abm.abm.assets.mortgage import Mortgage
     from companies_house_abm.abm.assets.property import Property
-    from companies_house_abm.abm.config import HousingMarketConfig
+
+#: Yearly growth in house prices that people expect in the long run
+_LONG_RUN_GROWTH = 0.02
 
 
 class HousingMarket(BaseMarket):
@@ -37,14 +50,14 @@ class HousingMarket(BaseMarket):
     2. Collects potential buyers (households that want to buy).
     3. Matches buyers to listed properties via a search process.
     4. Processes transactions (mortgage origination, ownership transfer).
-    5. Records aggregate statistics.
+    5. Revalues all homes and records aggregate statistics.
     """
 
     def __init__(
         self,
         config: HousingMarketConfig | None = None,
     ) -> None:
-        self._config = config
+        self._config = config or HousingMarketConfig()
 
         # Aggregate state
         self.average_price: float = 285_000.0
@@ -54,16 +67,12 @@ class HousingMarket(BaseMarket):
         self.price_to_income: float = 0.0
         self.house_price_inflation: float = 0.0
         self.total_mortgage_lending: float = 0.0
+        self.transaction_costs: float = 0.0
         self.foreclosures: int = 0
         self.homeownership_rate: float = 0.0
 
-        self._previous_average_price: float = 285_000.0
-        # Pre-seed with `expectation_lookback` copies of the initial price so
-        # that the backward-trend calculation in `Household.decide_buy_or_rent`
-        # has a stable baseline from period 1.  Without this, the first 1-2
-        # transaction prices (which may differ due to property mix) would
-        # dominate the trend estimate and produce large spurious signals.
-        lookback = self._config.expectation_lookback if self._config else 12
+        # People have seen steady prices before the first period
+        lookback = self._config.expectation_lookback
         self._price_history: list[float] = [self.average_price] * lookback
 
         # References (set via set_agents)
@@ -89,6 +98,9 @@ class HousingMarket(BaseMarket):
         self._mortgages = mortgages
         if rng is not None:
             self._rng = rng
+        if properties:
+            self.average_price = self._average_value()
+            self._price_history = [self.average_price] * len(self._price_history)
 
     def set_period(self, period: int) -> None:
         """Update the current period counter."""
@@ -104,22 +116,16 @@ class HousingMarket(BaseMarket):
         Returns:
             Dictionary of aggregate market outcomes.
         """
-        self._previous_average_price = self.average_price
+        self.transaction_costs = 0.0
 
         # Phase 1: Sellers update asking prices
         self._update_asking_prices()
 
-        # Phase 2: Collect buyers — apply search-friction cap.
-        # Not all willing buyers actively search in every period (moving costs,
-        # information acquisition, life-event timing).  The cap is calibrated
-        # to produce a months-of-supply of 3-4 in steady state.
-        eligible = [hh for hh in self._households if hh.wants_to_buy and hh.wealth > 0]
-        max_buyers = self._config.max_active_buyers if self._config else 80
-        if len(eligible) > max_buyers:
-            chosen = self._rng.choice(len(eligible), size=max_buyers, replace=False)
-            buyers = [eligible[int(i)] for i in chosen]
-        else:
-            buyers = eligible
+        # Phase 2: Collect buyers.  Few of the households that want to buy look for a
+        # home in the same period (moving costs, information, life events).
+        willing = [hh for hh in self._households if hh.wants_to_buy and hh.wealth > 0]
+        looking = self._rng.random(len(willing)) < self._config.search_share
+        buyers = [hh for hh, looks in zip(willing, looking, strict=True) if looks]
 
         # Phase 3: Collect listings
         listed = [p for p in self._properties if p.on_market]
@@ -141,28 +147,23 @@ class HousingMarket(BaseMarket):
     def _update_asking_prices(self) -> None:
         """Aspiration-level adaptation: reduce prices of unsold listings.
 
-        Properties that were just listed this period (``months_listed == 0``)
-        are **not** discounted — buyers should see the initial asking price
-        for at least one full period before the seller concedes.  Discounting
-        immediately would mean no property ever trades at its listed price.
+        Buyers see the first asking price for a full period before the seller
+        concedes.  Owners who live in the home give up after a time.  Empty homes,
+        such as repossessed ones, stay on the market.
         """
-        reduction = self._config.price_reduction_rate if self._config else 0.10
-        max_months = self._config.max_months_listed if self._config else 6
-
         for prop in self._properties:
             if not prop.on_market:
                 continue
-            if prop.months_listed >= max_months:
-                prop.delist()
-                # Owner may try again later
+            if prop.months_listed == 0:
+                prop.months_listed = MONTHS_PER_PERIOD
+                continue
+            if prop.months_listed >= self._config.max_months_listed:
                 owner = self._find_household(prop.owner_id)
-                if owner:
+                if owner and owner.property_id == prop.property_id:
+                    prop.delist()
                     owner.wants_to_sell = False
-            elif prop.months_listed == 0:
-                # First period on market: advance the counter without cutting price
-                prop.months_listed += 1
-            else:
-                prop.reduce_price(reduction)
+                    continue
+            prop.reduce_price(self._config.price_reduction_rate)
 
     def _match_buyers_sellers(
         self,
@@ -174,65 +175,66 @@ class HousingMarket(BaseMarket):
         Returns:
             (number of transactions, total mortgage lending)
         """
-        search_intensity = self._config.search_intensity if self._config else 10
         transactions = 0
         lending = 0.0
+
+        # Terms that the most generous bank offers, for each pound of income
+        lenders = [bank for bank in self._banks if bank.meets_capital_requirement]
+        loan_per_income = max((bank.max_loan(1.0) for bank in lenders), default=0.0)
+        max_ltv = max((bank.max_ltv for bank in lenders), default=0.0)
 
         # Shuffle buyers for fairness
         buyer_indices = list(range(len(buyers)))
         self._rng.shuffle(buyer_indices)
 
-        # Track which properties are sold this period
-        sold_ids: set[str] = set()
-
         for idx in buyer_indices:
             buyer = buyers[idx]
-            if not buyer.wants_to_buy:
-                continue
-
-            # Budget: wealth (deposit) + max mortgage
-            annual_income = buyer.wage * 12.0 if buyer.employed else 0.0
-            max_dti = 4.5
-            max_mortgage = annual_income * max_dti
-            max_budget = buyer.wealth + max_mortgage
-
-            # Search: sample properties within budget
-            affordable = [
-                p
-                for p in listed
-                if p.property_id not in sold_ids
-                and p.asking_price <= max_budget
-                and p.on_market
-            ]
-            if not affordable:
-                buyer.months_searching += 1
-                continue
-
-            n_visit = min(search_intensity, len(affordable))
-            visited_indices = self._rng.choice(
-                len(affordable), size=n_visit, replace=False
+            annual_income = buyer.wage * PERIODS_PER_YEAR if buyer.employed else 0.0
+            budget = min(
+                self._budget(buyer.wealth, loan_per_income * annual_income, max_ltv),
+                self._desired_price(buyer),
             )
-            visited = [affordable[i] for i in visited_indices]
+            affordable = [p for p in listed if p.on_market and p.asking_price <= budget]
+            if not affordable:
+                buyer.months_searching += MONTHS_PER_PERIOD
+                continue
 
-            # Pick highest quality from visited properties.
-            # "Best value for money" (min price/quality) causes buyers to
-            # always prefer cheap properties regardless of budget, pulling
-            # average transaction prices well below the market average.
-            # "Best quality affordable" is more realistic: households buy the
-            # nicest home they can afford (which distributes transactions
-            # proportionally across the price range).
-            best = max(visited, key=lambda p: p.quality)
+            n_visit = min(self._config.search_intensity, len(affordable))
+            visited = self._rng.choice(len(affordable), size=n_visit, replace=False)
+
+            # Buyers take the best home that they can afford, not the best bargain
+            best = max((affordable[i] for i in visited), key=lambda p: p.market_value)
 
             # Attempt to transact
             result = self._attempt_transaction(buyer, best, annual_income)
             if result is not None:
                 transactions += 1
                 lending += result
-                sold_ids.add(best.property_id)
                 buyer.wants_to_buy = False
                 buyer.months_searching = 0
 
         return transactions, lending
+
+    def _desired_price(self, buyer: Household) -> float:
+        """Return the price that a buyer has in mind, whatever a bank would lend.
+
+        Without it, people who sold a home would put all the money into the next one
+        and borrow as much as they can on top, and prices would run away.
+        """
+        income = PERIODS_PER_YEAR * buyer.expected_income
+        spread = self._rng.normal(0.0, self._config.desired_price_spread)
+        return self._config.desired_price_to_income * income * float(np.exp(spread))
+
+    def _budget(self, savings: float, max_loan: float, max_ltv: float) -> float:
+        """Return the highest price that a buyer can pay.
+
+        Savings must cover the transaction costs and the part of the price that
+        banks do not lend.
+        """
+        costs = self._config.transaction_cost
+        from_income = (savings + max_loan) / (1.0 + costs)
+        from_savings = savings / max(1.0 - max_ltv + costs, 1e-9)
+        return min(from_income, from_savings)
 
     def _attempt_transaction(
         self,
@@ -242,12 +244,8 @@ class HousingMarket(BaseMarket):
     ) -> float | None:
         """Try to complete a purchase.  Returns mortgage amount or None."""
         sale_price = prop.asking_price
-        # Cap deposit at max_deposit_fraction of the sale price.  Without
-        # this cap, buyers who hold the full sale proceeds from a previous
-        # property (e.g. £280k) would cash-purchase every subsequent home,
-        # driving the average LTV toward 0 % and below the 60-80 % target.
-        max_dep_frac = self._config.max_deposit_fraction if self._config else 0.30
-        deposit = min(buyer.wealth, sale_price * max_dep_frac)
+        costs = self._config.transaction_cost * sale_price
+        deposit = min(buyer.wealth - costs, sale_price)
         loan_needed = sale_price - deposit
 
         if loan_needed > 0:
@@ -266,11 +264,8 @@ class HousingMarket(BaseMarket):
             )
             self._mortgages.append(mortgage)
             buyer.mortgage = mortgage
-        else:
-            loan_needed = 0.0
 
-        # Transfer ownership
-        old_owner_id = prop.owner_id
+        seller = self._find_household(prop.owner_id)
         prop.sell(
             new_owner_id=str(buyer.unique_id),
             sale_price=sale_price,
@@ -279,36 +274,27 @@ class HousingMarket(BaseMarket):
 
         # Update buyer state
         rent = buyer.rent
-        buyer.wealth -= deposit
+        buyer.wealth -= deposit + costs
+        self.transaction_costs += costs
         buyer.tenure = "owner_occupier"
         buyer.property_id = prop.property_id
         buyer.rent = 0.0
-        buyer.housing_wealth = sale_price - loan_needed
+        buyer.housing_wealth = deposit
 
-        # If there was a previous owner, update their state
-        if old_owner_id:
-            seller = self._find_household(old_owner_id)
-            if seller:
-                seller.wealth += sale_price
-                if seller.property_id == prop.property_id:
-                    seller.property_id = None
-                    seller.tenure = "renter"
-                    seller.rent = rent  # moves into the home that the buyer left
-                    seller.housing_wealth = 0.0
-                    # Clear seller's mortgage on this property
-                    if (
-                        seller.mortgage
-                        and seller.mortgage.property_id == prop.property_id
-                    ):
-                        remaining = seller.mortgage.outstanding
-                        seller.wealth -= remaining  # pay off mortgage
-                        bank_id = seller.mortgage.lender_id
-                        for b in self._banks:
-                            if str(b.unique_id) == bank_id:
-                                b.record_mortgage_repayment(remaining)
-                                break
-                        self._mortgages.remove(seller.mortgage)
-                        seller.mortgage = None
+        if seller:
+            seller.wealth += sale_price
+            seller.wants_to_sell = False
+            if seller.property_id == prop.property_id:
+                seller.property_id = None
+                seller.tenure = "renter"
+                seller.housing_wealth = 0.0
+            if seller.rent == 0.0:
+                seller.rent = rent  # moves into the home that the buyer left
+            # The sale pays off the mortgage.  The seller owes any shortfall.
+            if seller.mortgage and seller.mortgage.property_id == prop.property_id:
+                seller.wealth -= seller.mortgage.outstanding
+                self._mortgages.remove(seller.mortgage)
+                seller.mortgage = None
 
         return loan_needed
 
@@ -342,7 +328,7 @@ class HousingMarket(BaseMarket):
     # ------------------------------------------------------------------
 
     def _update_statistics(self, transactions: int, lending: float) -> None:
-        """Update aggregate market statistics after clearing."""
+        """Revalue all homes and update the statistics after clearing."""
         self.transactions = transactions
         self.total_mortgage_lending = lending
 
@@ -350,32 +336,16 @@ class HousingMarket(BaseMarket):
         listed = [p for p in self._properties if p.on_market]
         self.listings = len(listed)
 
-        # Average price from recent transactions
-        if transactions > 0:
-            recent_prices = [
-                p.last_transaction_price
-                for p in self._properties
-                if p.last_transaction_period == self._period
-            ]
-            if recent_prices:
-                self.average_price = sum(recent_prices) / len(recent_prices)
-
-        # Price history for expectations
+        previous = self.average_price
+        self._revalue()
         self._price_history.append(self.average_price)
+        self.house_price_inflation = (
+            self.average_price / previous - 1.0 if previous > 0 else 0.0
+        )
 
-        # House price inflation (monthly)
-        if self._previous_average_price > 0:
-            self.house_price_inflation = (
-                self.average_price / self._previous_average_price - 1.0
-            )
-        else:
-            self.house_price_inflation = 0.0
-
-        # Months of supply
-        if transactions > 0:
-            self.months_supply = self.listings / transactions
-        else:
-            self.months_supply = float(self.listings) if self.listings > 0 else 0.0
+        # Months that it would take to sell the homes on the market
+        months = self.listings * MONTHS_PER_PERIOD
+        self.months_supply = months / transactions if transactions else float(months)
 
         # Homeownership rate
         if self._households:
@@ -383,13 +353,40 @@ class HousingMarket(BaseMarket):
             self.homeownership_rate = owners / len(self._households)
 
         # Price to income
-        incomes = [
-            hh.wage * 12.0 for hh in self._households if hh.employed and hh.wage > 0
+        wages = [hh.wage for hh in self._households if hh.employed and hh.wage > 0]
+        if wages:
+            annual_income = PERIODS_PER_YEAR * sum(wages) / len(wages)
+            self.price_to_income = self.average_price / annual_income
+
+    def _average_value(self) -> float:
+        return sum(p.market_value for p in self._properties) / len(self._properties)
+
+    def _revalue(self) -> None:
+        """Move the value of every home by the premium or discount in the sales."""
+        sold = [
+            p for p in self._properties if p.last_transaction_period == self._period
         ]
-        if incomes:
-            avg_income = sum(incomes) / len(incomes)
-            if avg_income > 0:
-                self.price_to_income = self.average_price / avg_income
+        if self.transactions == 0 or not sold:
+            return
+        paid = sum(p.last_transaction_price for p in sold)
+        growth = paid / sum(p.market_value for p in sold)
+        for prop in self._properties:
+            prop.market_value *= growth
+        self.average_price = self._average_value()
+
+    @property
+    def expected_growth(self) -> float:
+        """Yearly growth in prices that people expect.
+
+        It combines the recent trend with a steady long-run rate.
+        """
+        lookback = min(self._config.expectation_lookback, len(self._price_history) - 1)
+        trend = 0.0
+        if lookback > 0:
+            change = self._price_history[-1] / self._price_history[-1 - lookback]
+            trend = change ** (PERIODS_PER_YEAR / lookback) - 1.0
+        weight = self._config.backward_expectation_weight
+        return weight * trend + (1.0 - weight) * _LONG_RUN_GROWTH
 
     @property
     def price_history(self) -> list[float]:
@@ -410,6 +407,7 @@ class HousingMarket(BaseMarket):
             "price_to_income": self.price_to_income,
             "house_price_inflation": self.house_price_inflation,
             "total_mortgage_lending": self.total_mortgage_lending,
+            "transaction_costs": self.transaction_costs,
             "foreclosures": self.foreclosures,
             "homeownership_rate": self.homeownership_rate,
         }

@@ -33,7 +33,7 @@ class TestProperty:
         assert p.asking_price == 210_000.0
         p.reduce_price(reduction_rate=0.10)
         assert p.asking_price == 189_000.0
-        assert p.months_listed == 1
+        assert p.months_listed == 3  # a period is a quarter
 
     def test_delist(self):
         p = Property()
@@ -50,9 +50,7 @@ class TestProperty:
         assert p.owner_id == "buyer_1"
         assert p.last_transaction_price == 195_000.0
         assert p.last_transaction_period == 10
-        # market_value is intentionally not updated to the sale price to
-        # avoid a feedback loop where cheap transaction prices anchor
-        # future listings at low levels.
+        # One sale says little: the market revalues all homes together
         assert p.market_value == 200_000.0
         assert p.on_market is False
 
@@ -128,9 +126,9 @@ class TestMortgage:
         m = Mortgage()
         m.record_missed_payment()
         assert m.in_arrears is True
-        assert m.arrears_months == 1
+        assert m.arrears_months == 3  # a period is a quarter
         m.record_missed_payment()
-        assert m.arrears_months == 2
+        assert m.arrears_months == 6
 
     def test_record_payment_resets_arrears(self):
         m = Mortgage()

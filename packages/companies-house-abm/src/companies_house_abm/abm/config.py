@@ -202,6 +202,11 @@ class CreditMarketConfig:
     default_rate_base: float = 0.01
 
 
+#: One period of the simulation is a quarter; rents and mortgages are monthly
+MONTHS_PER_PERIOD = 3
+PERIODS_PER_YEAR = 4
+
+
 @dataclass(frozen=True)
 class PropertyConfig:
     """Configuration for the housing stock."""
@@ -242,18 +247,12 @@ class HousingMarketConfig:
     transaction_cost: float = 0.05
     maintenance_cost: float = 0.01
     rental_yield: float = 0.045
-    # Search friction: maximum number of households that actively search for a
-    # property in a single period.  Calibrated so that the steady-state
-    # listings / transactions ratio (months of supply) equals the UK target of
-    # 3-4 months.  With sell_prob = 1.5 % (≈ 48 new listings per period for
-    # 3 200 owner-occupiers), enough buyer capacity is needed to process those
-    # listings in ≈ 1 period each (MoS ≈ 3).
-    max_active_buyers: int = 33
-    # Maximum fraction of property value the buyer puts down as a deposit.
-    # Caps deposit at 30 % so that recently-sold households (who may hold the
-    # full sale proceeds as liquid wealth) do not cash-purchase and thereby
-    # skew the LTV distribution toward 0 %.
-    max_deposit_fraction: float = 0.30
+    # Share of the households that want to buy who look for a home in a period
+    search_share: float = 0.05
+    # Price that buyers have in mind, in years of household income, and the spread
+    # (standard deviation of its logarithm) between buyers: Baptista et al. (2016)
+    desired_price_to_income: float = 4.5
+    desired_price_spread: float = 0.5
 
 
 @dataclass(frozen=True)

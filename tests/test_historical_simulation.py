@@ -127,8 +127,16 @@ class TestHistoricalSimulation:
         hsim.run()
         assert seen == rates
 
+    def test_starts_from_the_pay_of_the_time(self):
+        scenario = replace(_mini_scenario(), initial_pay_level=0.5)
+        wages = [
+            HistoricalSimulation(s, base_config=_mini_config())._sim.firms[0].wage_rate
+            for s in (_mini_scenario(), scenario)
+        ]
+        assert wages[1] == pytest.approx(wages[0] / 2)
+
     def test_housing_rules_reach_the_market(self):
-        event = RegulatoryEvent(1, "2020Q2", "x", {}, {"max_active_buyers": 0})
+        event = RegulatoryEvent(1, "2020Q2", "x", {}, {"search_share": 0.0})
         scenario = replace(_mini_scenario(), regulatory_events=[event])
         result = HistoricalSimulation(scenario, base_config=_mini_config()).run()
         assert sum(result.simulated_transactions[1:]) == 0

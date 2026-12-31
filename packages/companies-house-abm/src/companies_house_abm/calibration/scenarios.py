@@ -106,7 +106,7 @@ def build_uk_2013_2024() -> HistoricalScenario:
             period=1,
             quarter="2013Q2",
             description="Help to Buy equity loan launched (April 2013)",
-            housing_overrides={"max_deposit_fraction": 0.25},
+            mortgage_overrides={"max_ltv": 0.95},
         ),
         # 2014Q2 (period 5): Mortgage Market Review (MMR) comes into force
         # FPC formalises the 15% flow cap on >4.5x DTI mortgages
@@ -136,14 +136,14 @@ def build_uk_2013_2024() -> HistoricalScenario:
             period=13,
             quarter="2016Q2",
             description="Brexit vote: demand uncertainty shock",
-            housing_overrides={"max_active_buyers": 25},
+            housing_overrides={"search_share": 0.038},
         ),
         # 2016Q4 (period 15): Demand normalises after initial shock.
         RegulatoryEvent(
             period=15,
             quarter="2016Q4",
             description="Post-Brexit demand normalisation",
-            housing_overrides={"max_active_buyers": 33},
+            housing_overrides={"search_share": 0.05},
         ),
         # 2020Q3 (period 30): Stamp duty holiday — threshold raised to
         # £500k, effective zero SDLT on most transactions.
@@ -199,5 +199,7 @@ def build_uk_2013_2024() -> HistoricalScenario:
         regulatory_events=regulatory_events,
         actual_hpi=hpi_values,
         actual_transactions=actual_transactions,
+        # The model's settings describe pay at the end of the scenario
+        initial_pay_level=values["earnings_index"][0] / values["earnings_index"][-1],
         data_quality={key: series.quality for key, series in history.items()},
     )

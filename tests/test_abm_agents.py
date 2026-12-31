@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 from mesa import Model
 
 from companies_house_abm.abm.agents.bank import Bank
@@ -10,12 +11,14 @@ from companies_house_abm.abm.agents.central_bank import CentralBank
 from companies_house_abm.abm.agents.firm import Firm
 from companies_house_abm.abm.agents.government import Government
 from companies_house_abm.abm.agents.household import Household
+from companies_house_abm.abm.assets.mortgage import Mortgage
 from companies_house_abm.abm.config import (
     BankBehaviorConfig,
     BankConfig,
     FirmBehaviorConfig,
     FiscalRuleConfig,
     HouseholdBehaviorConfig,
+    MortgageConfig,
     TaylorRuleConfig,
     TransfersConfig,
 )
@@ -300,6 +303,76 @@ class TestHousehold:
 # ---------------------------------------------------------------------------
 # Bank
 # ---------------------------------------------------------------------------
+
+
+class TestHouseholdHousing:
+    def test_pays_three_months_of_rent(self):
+        hh = Household(_model(), wealth=10_000.0, wage=9_000.0, employed=True)
+        hh.rent = 1_000.0
+        hh.step()
+        assert hh.housing_payment == hh.rent_and_interest == 3_000.0
+
+    def test_pays_three_months_of_mortgage(self):
+        hh = Household(_model(), wealth=10_000.0, wage=9_000.0, employed=True)
+        hh.tenure = "owner_occupier"
+        hh.mortgage = Mortgage(
+            principal=100_000.0, outstanding=100_000.0, interest_rate=0.06
+        )
+        payment = hh.mortgage.monthly_payment
+        hh.step()
+        repaid = 100_000.0 - hh.mortgage.outstanding
+        assert hh.housing_payment == pytest.approx(3 * payment)
+        assert hh.rent_and_interest + repaid == pytest.approx(3 * payment)
+        assert hh.mortgage.remaining_months == 297
+
+    def test_sets_aside_money_for_tax(self):
+        hh = Household(_model(), income=9_000.0, wage=9_000.0, employed=True, mpc=0.99)
+        hh.income_tax_rate, hh.rent = 0.2, 1_000.0
+        hh.step()
+        assert hh.consumption == pytest.approx(0.99 * (0.8 * 9_000.0 - 3_000.0))
+        assert hh.wealth >= 0.2 * 9_000.0
+
+    @pytest.mark.parametrize(
+        ("wealth", "rate", "rent", "growth", "buys"),
+        [
+            (20_000.0, 0.03, 1_000.0, 0.0, True),
+            (20_000.0, 0.06, 1_000.0, 0.0, False),  # interest costs more than rent
+            (150_000.0, 0.06, 1_000.0, 0.0, True),  # but not with a smaller loan
+            (20_000.0, 0.06, 1_500.0, 0.0, True),
+            (20_000.0, 0.06, 1_000.0, 0.03, True),
+        ],
+    )
+    def test_buys_if_it_is_cheaper_than_renting(
+        self, wealth: float, rate: float, rent: float, growth: float, buys: bool
+    ):
+        hh = Household(_model(), wealth=wealth, wage=9_000.0, employed=True)
+        hh.decide_buy_or_rent(250_000.0, rent, rate, expected_growth=growth)
+        assert hh.wants_to_buy is buys
+
+
+class TestMortgageLending:
+    def test_loan_is_limited_by_income_and_by_the_stress_test(self):
+        bank = Bank(_model(), capital=1e9, mortgage_config=MortgageConfig())
+        bank.mortgage_rate = 0.02
+        assert bank.max_loan(40_000.0) == pytest.approx(180_000.0)
+        bank.mortgage_rate = 0.06  # tested at 9%
+        assert bank.max_loan(40_000.0) == pytest.approx(158_882, rel=1e-3)
+
+    def test_rate_changes_when_the_fixed_period_ends(self):
+        bank = Bank(_model(), capital=1e9, mortgage_config=MortgageConfig())
+        bank.mortgage_rate = 0.06
+        loan = {"principal": 1e5, "outstanding": 1e5, "interest_rate": 0.02}
+        fixed, variable = Mortgage(**loan), Mortgage(**loan, rate_type="variable")
+        before = fixed.monthly_payment
+        for _ in range(23):
+            fixed.amortize()
+        for mortgage in (fixed, variable):
+            bank.reprice(mortgage)
+        assert (fixed.interest_rate, variable.interest_rate) == (0.02, 0.06)
+        fixed.amortize()
+        bank.reprice(fixed)
+        assert fixed.interest_rate == 0.06
+        assert fixed.monthly_payment > before
 
 
 class TestBank:

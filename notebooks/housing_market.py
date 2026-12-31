@@ -58,9 +58,7 @@ def _(mo):
 @app.cell
 def _(mo):
     # Simulation controls
-    n_periods = mo.ui.slider(
-        12, 120, value=36, step=6, label="Periods (months/quarters)"
-    )
+    n_periods = mo.ui.slider(12, 120, value=36, step=6, label="Quarters")
     seed = mo.ui.number(start=0, stop=9999, value=42, label="Random seed")
     mo.md(
         f"""
@@ -197,7 +195,7 @@ def _(mo, result, sim):
     # 1. Homeownership rate (final period)
     homeownership_pct = final.homeownership_rate * 100.0
 
-    # 2. Average house price (mean over last quarter of simulation)
+    # 2. Average house price (mean over the last three quarters)
     tail = records[max(0, len(records) - 3) :]
     avg_price = statistics.mean(r.average_house_price for r in tail)
 
@@ -209,10 +207,10 @@ def _(mo, result, sim):
     ltvs = [m.ltv_at_origination for m in sim.mortgages]
     avg_ltv_pct = (statistics.mean(ltvs) * 100.0) if ltvs else float("nan")
 
-    # 5. Months of supply (listings / transactions, averaged over last quarter)
+    # 5. Months of supply (a period is three months)
     def _months_supply(r):
         return (
-            (r.housing_listings / r.housing_transactions)
+            (3 * r.housing_listings / r.housing_transactions)
             if r.housing_transactions > 0
             else float("nan")
         )
@@ -220,8 +218,11 @@ def _(mo, result, sim):
     supply_vals = [_months_supply(r) for r in tail if r.housing_transactions > 0]
     avg_months_supply = statistics.mean(supply_vals) if supply_vals else float("nan")
 
-    # 6. Gross rental yield (configured value)
-    gross_rental_yield_pct = sim.config.housing_market.rental_yield * 100.0
+    # 6. Gross rental yield (a year of rent as a share of the value)
+    yearly_rent = 12 * sum(p.rental_value for p in sim.properties)
+    gross_rental_yield_pct = (
+        100.0 * yearly_rent / sum(p.market_value for p in sim.properties)
+    )
 
     # --- Scorecard ---
     def _check(value, lo, hi, fmt=".1f"):
@@ -272,7 +273,7 @@ def _(mo, plt, records):
     listings = [r.housing_listings for r in records]
     hpi = [r.house_price_inflation * 100.0 for r in records]
     months_supply = [
-        (r.housing_listings / r.housing_transactions)
+        (3 * r.housing_listings / r.housing_transactions)
         if r.housing_transactions > 0
         else 0.0
         for r in records

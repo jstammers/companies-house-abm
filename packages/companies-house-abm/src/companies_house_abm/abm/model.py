@@ -23,6 +23,7 @@ from companies_house_abm.abm.agents.household import Household
 from companies_house_abm.abm.assets.property import Property
 from companies_house_abm.abm.config import (
     PERCENTILES,
+    PERIODS_PER_YEAR,
     FirmProfile,
     ModelConfig,
     load_config,
@@ -248,7 +249,8 @@ class Simulation(Model):
             sectors, sizes, cash_per_employee = self._draw_firms(n_firms)
             spare = max(n_hh - n_firms, 0)
             employees = 1 + self.rng.multinomial(spare, sizes / sizes.sum())
-            wage_rates = self.rng.lognormal(np.log(35_000 / 4), 0.3, size=n_firms)
+            pay = cfg.households.income_mean / PERIODS_PER_YEAR
+            wage_rates = self.rng.lognormal(np.log(pay), 0.3, size=n_firms)
             # Calibrate turnover so the wage share is 35-70 % (UK SME range).
             # Drawing turnover independently can produce wage_share > 200 %,
             # causing immediate equity collapse and mass bankruptcy in period 1.
@@ -422,7 +424,6 @@ class Simulation(Model):
             region = cfg.regions[i % len(cfg.regions)]
             ptype_idx = self.rng.choice(len(cfg.types), p=cfg.type_shares)
             ptype = cfg.types[int(ptype_idx)]
-            quality = float(np.clip(self.rng.normal(0.5, 0.15), 0.05, 0.95))
             multiplier = region_price.get(region, 1.0)
             base_price = cfg.average_price * multiplier
             price = float(self.rng.lognormal(np.log(base_price), 0.3))
@@ -434,12 +435,20 @@ class Simulation(Model):
                     property_id=f"prop_{i:05d}",
                     region=region,
                     property_type=ptype,
-                    quality=quality,
                     market_value=price,
                     last_transaction_price=price,
                     rental_value=monthly_rent,
                 )
             )
+
+        # The draws differ from the average that was asked for
+        if self.properties:
+            total = sum(prop.market_value for prop in self.properties)
+            scale = cfg.average_price * n_props / total
+            for prop in self.properties:
+                prop.market_value *= scale
+                prop.last_transaction_price *= scale
+                prop.rental_value *= scale
 
         # Assign ~64% of households as owner-occupiers
         target_ownership = 0.64
@@ -500,25 +509,35 @@ class Simulation(Model):
             if not bank.assess_foreclosure(mortgage):
                 continue
 
-            # Foreclose: bank takes possession, household loses home
             borrower = households_by_id.get(mortgage.borrower_id)
+            if borrower is None or borrower.property_id != mortgage.property_id:
+                continue  # already repossessed, and waiting for a buyer
 
-            bank.record_mortgage_default(mortgage.outstanding)
-
-            if borrower:
-                borrower.tenure = "renter"
-                borrower.property_id = None
-                borrower.mortgage = None
-                borrower.housing_wealth = 0.0
-
-            # Mark property as available
-            if property_ := properties_by_id.get(mortgage.property_id):
-                property_.owner_id = None
-                property_.on_market = False
-
-            self.mortgages.remove(mortgage)  # the housing market shares this list
+            # The household moves out and the home is sold.  The sale pays off the
+            # mortgage, and the household gets what is left or owes the rest.
+            borrower.tenure = "renter"
+            borrower.property_id = None
+            borrower.housing_wealth = 0.0
+            property_ = properties_by_id.get(mortgage.property_id)
+            if property_ and not property_.on_market:
+                property_.list_for_sale(initial_markup=0.0)
             count += 1
         return count
+
+    def _update_mortgages(self) -> None:
+        """Drop the mortgages that are paid off and update the banks' totals."""
+        for hh in self.households:
+            if hh.mortgage is not None and hh.mortgage.outstanding <= 0:
+                self.mortgages.remove(hh.mortgage)
+                hh.mortgage = None
+        by_lender: dict[str, list] = {str(bank.unique_id): [] for bank in self.banks}
+        for mortgage in self.mortgages:
+            by_lender[mortgage.lender_id].append(mortgage)
+        for bank in self.banks:
+            loans = by_lender[str(bank.unique_id)]
+            bank.update_mortgages(loans)
+            for mortgage in loans:
+                bank.reprice(mortgage)
 
     # ------------------------------------------------------------------
     # Execution
@@ -626,22 +645,29 @@ class Simulation(Model):
                 per_hh,
             )
 
+        households.set("income_tax_rate", self.government.income_tax_rate)
         households.do("step")
+        self._update_mortgages()
 
         # Reset transfer income after step
         households.do(lambda household: setattr(household, "transfer_income", 0.0))
 
         # 9. Households make buy/sell decisions
         mortgage_rate = self.banks[0].mortgage_rate if self.banks else 0.04
-        rental_yield = self.config.housing_market.rental_yield
-        markup = self.config.housing_market.initial_markup
+        housing = self.config.housing_market
+        max_ltv = self.banks[0].max_ltv if self.banks else 0.0
+        rents = [prop.rental_value for prop in self.properties]
+        average_rent = sum(rents) / len(rents) if rents else 0.0
+        expected_growth = self.housing_market.expected_growth
         properties_by_id = {prop.property_id: prop for prop in self.properties}
         for hh in self.households:
             hh.decide_buy_or_rent(
                 average_price=self.housing_market.average_price,
+                average_rent=average_rent,
                 mortgage_rate=mortgage_rate,
-                rental_yield=rental_yield,
-                price_history=self.housing_market.price_history,
+                maintenance_cost=housing.maintenance_cost,
+                expected_growth=expected_growth,
+                max_ltv=max_ltv,
             )
             # Owners may decide to sell each quarter.
             # UK housing turnover ≈ 6 % of owner-occupied stock per year
@@ -657,11 +683,12 @@ class Simulation(Model):
                     hh.wants_to_sell = True
                     property_ = properties_by_id.get(hh.property_id)
                     if property_ and not property_.on_market:
-                        property_.list_for_sale(initial_markup=markup)
+                        property_.list_for_sale(housing.initial_markup)
 
         # 10. Housing market clears
         self.housing_market.set_period(self.current_period)
         housing_state = self.housing_market.clear()
+        self.government.collect_transaction_tax(housing_state["transaction_costs"])
 
         # 11. Government spending
         last_sales = firms.select(lambda firm: not firm.bankrupt).get("turnover")
@@ -681,9 +708,9 @@ class Simulation(Model):
                 paid_out += firm.pay_out_profit(tax)
 
         for hh in self.households:
-            if hh.income > 0:
-                tax = self.government.collect_income_tax(hh.income)
-                hh.wealth -= tax
+            gross_income = hh.income + hh.housing_payment
+            if gross_income > 0:
+                hh.wealth -= self.government.collect_income_tax(gross_income)
 
         # The model does not say who owns firms, rented homes and banks, so every
         # household gets an equal part of their income, to spend next period.

@@ -20,7 +20,7 @@ companies_house_accounts.parquet
         │
         ▼
   ┌──────────────┐
-  │ Load & Clean │  Drop dormant, errors, date outliers
+  │ Load & Clean │  One row per company and year; no dormant companies or errors
   └──────┬───────┘
          │
          ▼
@@ -71,7 +71,8 @@ Classification) codes mapped to the 13-sector taxonomy used by the ABM
 
 If a SIC code lookup file is provided (as a CSV or parquet with
 `companies_house_registered_number` and `sic_code` columns), sectors are
-joined.  Otherwise all firms default to `other_services`.
+joined, and companies missing from it are left out.  Without a lookup file
+all firms default to `other_services`.
 
 SIC codes can be obtained from the [Companies House bulk data
 product](http://download.companieshouse.gov.uk/en_output.html).

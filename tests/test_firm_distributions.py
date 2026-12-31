@@ -80,7 +80,7 @@ def _make_accounts_df(
 
     rows: dict[str, list[object]] = {
         "run_code": [f"run_{i}" for i in range(n)],
-        "company_id": [f"company_{i % (n // 2 + 1)}" for i in range(n)],
+        "company_id": [f"{i % (n // 2 + 1):08d}" for i in range(n)],
         "date": [
             date(int(y), int(m), 1) for y, m, _ in zip(years, months, days, strict=True)
         ],
@@ -96,7 +96,9 @@ def _make_accounts_df(
             float(max(1, int(v))) for v in rng.lognormal(2, 1, n)
         ],
         "period_start": [date(int(y), 1, 1) for y in years],
-        "period_end": [date(int(y), 12, 31) for y in years],
+        "period_end": [
+            date(int(y), int(m), 1) for y, m, _ in zip(years, months, days, strict=True)
+        ],
         "tangible_fixed_assets": [float(max(0, v)) for v in rng.lognormal(10, 2, n)],
         "debtors": [None] * n,
         "cash_bank_in_hand": [float(max(0, v)) for v in rng.lognormal(9, 2, n)],
@@ -420,7 +422,7 @@ class TestLoadAccounts:
         df = _make_accounts_df(10)
         # Add a row with a very old date
         old_row = df.head(1).with_columns(
-            pl.lit(date(1900, 1, 1)).alias("balance_sheet_date")
+            balance_sheet_date=date(1900, 1, 1), period_end=date(1900, 1, 1)
         )
         combined = pl.concat([df, old_row])
         path = tmp_path / "old_dates.parquet"
@@ -429,6 +431,33 @@ class TestLoadAccounts:
         result = load_accounts(path).collect()
         dates = result["balance_sheet_date"]
         assert dates.min().year >= 1990  # type: ignore[union-attr]
+
+    def test_a_company_is_counted_once_a_year(self, tmp_path: Path) -> None:
+        """Last year's figures and split rows do not become extra companies."""
+        year_end, year_before = date(2025, 3, 31), date(2024, 3, 31)
+        staff = "average_number_employees_during_period"
+        blank = {staff: None, "cash_bank_in_hand": None}
+        rows = _make_accounts_df(1).drop(
+            "balance_sheet_date", "period_end", "cash_bank_in_hand", staff
+        )
+        rows = pl.concat(
+            rows.with_columns(
+                balance_sheet_date=year_end,
+                period_end=pl.lit(end),
+                **{
+                    name: pl.lit(value, dtype=_DECIMAL)
+                    for name, value in (blank | values).items()
+                },
+            )
+            for end, values in (
+                (year_end, {staff: 7}),
+                (year_end, {"cash_bank_in_hand": 500}),
+                (year_before, {staff: 90, "cash_bank_in_hand": 9000}),
+            )
+        )
+        rows.write_parquet(tmp_path / "accounts.parquet")
+        result = load_accounts(tmp_path / "accounts.parquet").collect()
+        assert result.select(staff, "cash_bank_in_hand").rows() == [(7.0, 500.0)]
 
 
 # =====================================================================
@@ -450,9 +479,17 @@ class TestAssignSectors:
         lf = load_accounts(parquet_path)
         lf = assign_sectors(lf, sic_path=sic_csv)
         df: pl.DataFrame = lf.collect()
-        assert "sector" in df.columns
-        sectors = df["sector"].unique().to_list()
-        assert len(sectors) >= 1
+        assert df["sector"].n_unique() > 5
+
+    def test_companies_without_a_sic_code_are_left_out(
+        self, parquet_path: Path, tmp_path: Path
+    ) -> None:
+        path = tmp_path / "sic_codes.csv"
+        path.write_text("companies_house_registered_number,sic_code\n00000001,01110\n")
+        df: pl.DataFrame = assign_sectors(load_accounts(parquet_path), path).collect()
+        assert set(df.select("company_id", "sector").rows()) == {
+            ("00000001", "agriculture")
+        }
 
     def test_parquet_sic_file(self, parquet_path: Path, sic_parquet: Path) -> None:
         lf = load_accounts(parquet_path)

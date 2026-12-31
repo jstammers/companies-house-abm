@@ -23,9 +23,10 @@ import numpy as np
 from companies_house_abm.abm.config import (
     MONTHS_PER_PERIOD,
     PERIODS_PER_YEAR,
-    HousingMarketConfig,
+    ModelConfig,
 )
 from companies_house_abm.abm.markets.base import BaseMarket
+from companies_house_abm.abm.rules import FlatTax, largest_purchase
 
 if TYPE_CHECKING:
     from typing import Any
@@ -36,12 +37,14 @@ if TYPE_CHECKING:
     from companies_house_abm.abm.agents.household import Household
     from companies_house_abm.abm.assets.mortgage import Mortgage
     from companies_house_abm.abm.assets.property import Property
+    from companies_house_abm.abm.base import ConfiguredModel
+    from companies_house_abm.abm.rules import Tax
 
 #: Yearly growth in house prices that people expect in the long run
 _LONG_RUN_GROWTH = 0.02
 
 
-class HousingMarket(BaseMarket):
+class HousingMarket(BaseMarket[ModelConfig]):
     """UK housing market with bilateral matching.
 
     Each period the market:
@@ -53,11 +56,13 @@ class HousingMarket(BaseMarket):
     5. Revalues all homes and records aggregate statistics.
     """
 
-    def __init__(
-        self,
-        config: HousingMarketConfig | None = None,
-    ) -> None:
-        self._config = config or HousingMarketConfig()
+    def __init__(self, model: ConfiguredModel[ModelConfig]) -> None:
+        super().__init__(model)
+
+        #: What buyers pay on top of the price: stamp duty and other costs
+        self.stamp_duty: Tax = FlatTax(self.config.housing_market.transaction_cost)
+        #: Part of the households that want to buy which looks for a home in a period
+        self.search_share: float = self.config.housing_market.search_share
 
         # Aggregate state
         self.average_price: float = 285_000.0
@@ -72,7 +77,7 @@ class HousingMarket(BaseMarket):
         self.homeownership_rate: float = 0.0
 
         # People have seen steady prices before the first period
-        lookback = self._config.expectation_lookback
+        lookback = self.config.housing_market.expectation_lookback
         self._price_history: list[float] = [self.average_price] * lookback
 
         # References (set via set_agents)
@@ -124,7 +129,7 @@ class HousingMarket(BaseMarket):
         # Phase 2: Collect buyers.  Few of the households that want to buy look for a
         # home in the same period (moving costs, information, life events).
         willing = [hh for hh in self._households if hh.wants_to_buy and hh.wealth > 0]
-        looking = self._rng.random(len(willing)) < self._config.search_share
+        looking = self._rng.random(len(willing)) < self.search_share
         buyers = [hh for hh, looks in zip(willing, looking, strict=True) if looks]
 
         # Phase 3: Collect listings
@@ -157,13 +162,13 @@ class HousingMarket(BaseMarket):
             if prop.months_listed == 0:
                 prop.months_listed = MONTHS_PER_PERIOD
                 continue
-            if prop.months_listed >= self._config.max_months_listed:
+            if prop.months_listed >= self.config.housing_market.max_months_listed:
                 owner = self._find_household(prop.owner_id)
                 if owner and owner.property_id == prop.property_id:
                     prop.delist()
                     owner.wants_to_sell = False
                     continue
-            prop.reduce_price(self._config.price_reduction_rate)
+            prop.reduce_price(self.config.housing_market.price_reduction_rate)
 
     def _match_buyers_sellers(
         self,
@@ -199,7 +204,7 @@ class HousingMarket(BaseMarket):
                 buyer.months_searching += MONTHS_PER_PERIOD
                 continue
 
-            n_visit = min(self._config.search_intensity, len(affordable))
+            n_visit = min(self.config.housing_market.search_intensity, len(affordable))
             visited = self._rng.choice(len(affordable), size=n_visit, replace=False)
 
             # Buyers take the best home that they can afford, not the best bargain
@@ -222,8 +227,9 @@ class HousingMarket(BaseMarket):
         and borrow as much as they can on top, and prices would run away.
         """
         income = PERIODS_PER_YEAR * buyer.expected_income
-        spread = self._rng.normal(0.0, self._config.desired_price_spread)
-        return self._config.desired_price_to_income * income * float(np.exp(spread))
+        config = self.config.housing_market
+        spread = self._rng.normal(0.0, config.desired_price_spread)
+        return config.desired_price_to_income * income * float(np.exp(spread))
 
     def _budget(self, savings: float, max_loan: float, max_ltv: float) -> float:
         """Return the highest price that a buyer can pay.
@@ -231,9 +237,8 @@ class HousingMarket(BaseMarket):
         Savings must cover the transaction costs and the part of the price that
         banks do not lend.
         """
-        costs = self._config.transaction_cost
-        from_income = (savings + max_loan) / (1.0 + costs)
-        from_savings = savings / max(1.0 - max_ltv + costs, 1e-9)
+        from_income = largest_purchase(self.stamp_duty, savings + max_loan)
+        from_savings = largest_purchase(self.stamp_duty, savings, 1.0 - max_ltv)
         return min(from_income, from_savings)
 
     def _attempt_transaction(
@@ -244,7 +249,7 @@ class HousingMarket(BaseMarket):
     ) -> float | None:
         """Try to complete a purchase.  Returns mortgage amount or None."""
         sale_price = prop.asking_price
-        costs = self._config.transaction_cost * sale_price
+        costs = self.stamp_duty.due(sale_price)
         deposit = min(buyer.wealth - costs, sale_price)
         loan_needed = sale_price - deposit
 
@@ -380,12 +385,13 @@ class HousingMarket(BaseMarket):
 
         It combines the recent trend with a steady long-run rate.
         """
-        lookback = min(self._config.expectation_lookback, len(self._price_history) - 1)
+        config = self.config.housing_market
+        lookback = min(config.expectation_lookback, len(self._price_history) - 1)
         trend = 0.0
         if lookback > 0:
             change = self._price_history[-1] / self._price_history[-1 - lookback]
             trend = change ** (PERIODS_PER_YEAR / lookback) - 1.0
-        weight = self._config.backward_expectation_weight
+        weight = config.backward_expectation_weight
         return weight * trend + (1.0 - weight) * _LONG_RUN_GROWTH
 
     @property

@@ -1,9 +1,9 @@
 """Historical scenario definitions for the UK housing market ABM.
 
 A :class:`HistoricalScenario` bundles exogenous time-series inputs
-(Bank Rate, mortgage rates, income growth) with a timeline of
-regulatory events (FPC caps, stamp duty changes) so that the
-simulation can be driven by actual UK data.
+(Bank Rate, mortgage rates, income growth) with the rules of the
+time (FPC caps, stamp duty changes) so that the simulation can be
+driven by actual UK data.
 
 This module only defines the inputs the model accepts. Scenarios are built from
 data in :mod:`companies_house_abm.calibration.scenarios`.
@@ -11,35 +11,30 @@ data in :mod:`companies_house_abm.calibration.scenarios`.
 
 from __future__ import annotations
 
+import math
 import re
-from dataclasses import dataclass, field
-from typing import Any
+from dataclasses import dataclass, field, replace
+from functools import partial
+from typing import TYPE_CHECKING, cast
+
+from companies_house_abm.abm.config import ModelConfig
+from companies_house_abm.abm.timeline import Timeline, delay_all
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
+
+    from companies_house_abm.abm.model import EconomyRules
 
 
-@dataclass(frozen=True)
-class RegulatoryEvent:
-    """A dated change to mortgage or housing config parameters.
+def usual_rules(config: ModelConfig) -> EconomyRules:  # noqa: ARG001
+    """Leave every rule as the settings have it."""
+    return {}
 
-    Each event is applied at the start of the given simulation period
-    by the :class:`~companies_house_abm.abm.historical_simulation.HistoricalSimulation`
-    runner, which uses ``dataclasses.replace()`` to update the relevant
-    frozen config dataclass.
 
-    Attributes:
-        period: Simulation period index (0-based) when the event takes effect.
-        quarter: Calendar quarter label (e.g. ``"2014Q2"``), for documentation.
-        description: Human-readable description of the regulatory change.
-        mortgage_overrides: Fields to override on
-            :class:`~companies_house_abm.abm.config.MortgageConfig`.
-        housing_overrides: Fields to override on
-            :class:`~companies_house_abm.abm.config.HousingMarketConfig`.
-    """
-
-    period: int
-    quarter: str
-    description: str
-    mortgage_overrides: dict[str, Any] = field(default_factory=dict)
-    housing_overrides: dict[str, Any] = field(default_factory=dict)
+def _delayed(
+    rules: Callable[[ModelConfig], EconomyRules], periods: int, config: ModelConfig
+) -> EconomyRules:
+    return delay_all(rules(config), periods)
 
 
 @dataclass(frozen=True)
@@ -59,7 +54,8 @@ class HistoricalScenario:
         mortgage_rate_path: Effective mortgage rate as decimal fractions.
         income_growth_path: Quarter-on-quarter nominal earnings growth
             as decimal fractions (e.g. 0.005 for 0.5% quarterly growth).
-        regulatory_events: Dated regulatory/policy changes, sorted by period.
+        rules: Returns the taxes, lending rules and conditions that changed in the
+            period. It is given the settings of the run, which hold the usual ones.
         actual_hpi: Actual UK average house prices per quarter (for validation).
         actual_transactions: Actual residential transactions per quarter.
         data_quality: Where each input series came from: ``"live"``,
@@ -73,7 +69,7 @@ class HistoricalScenario:
     bank_rate_path: list[float]
     mortgage_rate_path: list[float]
     income_growth_path: list[float]
-    regulatory_events: list[RegulatoryEvent] = field(default_factory=list)
+    rules: Callable[[ModelConfig], EconomyRules] = usual_rules
     actual_hpi: list[float] = field(default_factory=list)
     actual_transactions: list[int] = field(default_factory=list)
     data_quality: dict[str, str] = field(default_factory=dict)
@@ -87,3 +83,55 @@ class HistoricalScenario:
             return [f"P{i}" for i in range(self.n_periods)]
         first = int(match[1]) * 4 + int(match[2]) - 1
         return [f"{q // 4}Q{q % 4 + 1}" for q in range(first, first + self.n_periods)]
+
+    @property
+    def events(self) -> list[tuple[int, str]]:
+        """What changed in the rules and conditions, with the period of each change."""
+        rules = self.rules(
+            ModelConfig()
+        )  # dates and notes are the same for any settings
+        timelines = cast("Mapping[str, Timeline]", rules).values()
+        return sorted(
+            (change.start, change.note)
+            for timeline in timelines
+            for change in timeline.changes
+            if change.note and 0 <= change.start < self.n_periods
+        )
+
+    def between(self, start: str, end: str) -> HistoricalScenario:
+        """Return the part of the scenario from one quarter to another, both included.
+
+        It begins with the house prices and pay of the new start, and keeps the
+        rules that were already in force by then.
+
+        Args:
+            start: First quarter (e.g. ``"2015Q1"``).
+            end: Last quarter.
+
+        Raises:
+            ValueError: If a quarter is not in the scenario, or *end* is before *start*.
+        """
+        labels = self.quarter_labels
+        for quarter in (start, end):
+            if quarter not in labels:
+                raise ValueError(
+                    f"{quarter!r} is not between {labels[0]} and {labels[-1]}"
+                )
+        first, last = labels.index(start), labels.index(end) + 1
+        if last <= first:
+            raise ValueError(f"the end ({end}) is before the start ({start})")
+        growth = math.prod(1 + g for g in self.income_growth_path[:first])
+        prices = self.actual_hpi[first:last]
+        return replace(
+            self,
+            start_quarter=start,
+            n_periods=last - first,
+            initial_average_price=prices[0] if prices else self.initial_average_price,
+            initial_pay_level=self.initial_pay_level * growth,
+            bank_rate_path=self.bank_rate_path[first:last],
+            mortgage_rate_path=self.mortgage_rate_path[first:last],
+            income_growth_path=self.income_growth_path[first:last],
+            rules=partial(_delayed, self.rules, -first),
+            actual_hpi=prices,
+            actual_transactions=self.actual_transactions[first:last],
+        )

@@ -1,6 +1,6 @@
 """Central bank agent for the ABM.
 
-The central bank sets monetary policy using a Taylor rule and acts as
+The central bank sets the policy rate by a rule and acts as
 lender of last resort.
 """
 
@@ -8,49 +8,43 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from mesa import Agent, Model
+from companies_house_abm.abm.base import EconomyAgent
+from companies_house_abm.abm.rules import Economy
 
 if TYPE_CHECKING:
     from typing import Any
 
-    from companies_house_abm.abm.config import TaylorRuleConfig
+    from companies_house_abm.abm.base import ConfiguredModel
+    from companies_house_abm.abm.config import ModelConfig
 
 
-class CentralBank(Agent):
+class CentralBank(EconomyAgent):
     """The central bank agent.
 
     Attributes:
+        rule: How it sets the rate.
         policy_rate: Current base interest rate.
-        inflation_target: Target annual inflation rate.
         current_inflation: Most recent observed inflation.
         output_gap: Deviation of output from potential.
         reserves_supplied: Total reserves injected into banking system.
     """
 
-    def __init__(
-        self,
-        model: Model,
-        *,
-        taylor_rule: TaylorRuleConfig | None = None,
-    ) -> None:
+    def __init__(self, model: ConfiguredModel[ModelConfig]) -> None:
         super().__init__(model)
-        self._taylor = taylor_rule
-
-        target = self._taylor.inflation_target if self._taylor else 0.02
-        self.policy_rate: float = target
-        self.inflation_target: float = target
-        self.current_inflation: float = target
+        self.rule = self.config.rate_rule
+        self.policy_rate: float = self.config.taylor_rule.inflation_target
+        self.current_inflation: float = self.policy_rate
         self.output_gap: float = 0.0
         self.reserves_supplied: float = 0.0
-        self._previous_rate: float = self.policy_rate
 
     # ------------------------------------------------------------------
     # Step logic
     # ------------------------------------------------------------------
 
     def step(self) -> None:
-        """Set the policy rate using a Taylor rule."""
-        self._set_policy_rate()
+        """Set the policy rate."""
+        seen = Economy(self.current_inflation, -self.output_gap, self.policy_rate)
+        self.policy_rate = self.rule.rate(seen)
 
     def update_observations(self, inflation: float, output_gap: float) -> None:
         """Update the central bank's view of the economy.
@@ -61,30 +55,6 @@ class CentralBank(Agent):
         """
         self.current_inflation = inflation
         self.output_gap = output_gap
-
-    def _set_policy_rate(self) -> None:
-        """Apply the Taylor rule to determine the policy rate."""
-        if self._taylor and not self._taylor.active:
-            return
-
-        pi_coef = self._taylor.inflation_coefficient if self._taylor else 1.5
-        y_coef = self._taylor.output_gap_coefficient if self._taylor else 0.5
-        smoothing = self._taylor.interest_rate_smoothing if self._taylor else 0.8
-        lower = self._taylor.lower_bound if self._taylor else 0.001
-
-        # Standard Taylor rule
-        target_rate = (
-            self.inflation_target
-            + pi_coef * (self.current_inflation - self.inflation_target)
-            + y_coef * self.output_gap
-        )
-
-        # Interest-rate smoothing
-        smoothed = smoothing * self._previous_rate + (1 - smoothing) * target_rate
-
-        upper = self._taylor.upper_bound if self._taylor else 0.15
-        self.policy_rate = max(min(smoothed, upper), lower)
-        self._previous_rate = self.policy_rate
 
     # ------------------------------------------------------------------
     # Reserve operations
@@ -108,7 +78,6 @@ class CentralBank(Agent):
             "unique_id": self.unique_id,
             "agent_type": type(self).__name__.lower(),
             "policy_rate": self.policy_rate,
-            "inflation_target": self.inflation_target,
             "current_inflation": self.current_inflation,
             "output_gap": self.output_gap,
             "reserves_supplied": self.reserves_supplied,

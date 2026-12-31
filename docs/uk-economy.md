@@ -12,16 +12,19 @@ balanced, and fit only a few behavioural parameters.
 ## Try a policy
 
 ```python
-from companies_house_abm.abm.uk_economy import Policy, UKEconomyConfig
+from companies_house_abm.abm.timeline import Timeline
+from companies_house_abm.abm.uk_economy import UKEconomyConfig
 from companies_house_abm.reporting.policy import policy_effect
 
-result = policy_effect(UKEconomyConfig(), Policy(quarters=4, government=0.01))
+config = UKEconomyConfig()
+usual = config.government_share
+spending = Timeline(usual).during(0, 4, usual + 0.01)
+result = policy_effect(config, public_spending=spending)
 effect, standard_error = result.year("gdp_real", 1)
 ```
 
-`Policy` can change the interest rate, government purchases, transfers, the tax on
-spending, income tax, the bank capital requirement and import prices. To study
-behaviour instead, change a field of `UKEconomyConfig`.
+[Policies](policies.md) lists the taxes and other rules that can change. Quarter 0 is the
+first one measured.
 
 Each random seed runs twice, with and without the policy, and meets the same random
 events both times. The difference is the effect of the policy.

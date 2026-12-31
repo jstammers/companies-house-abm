@@ -26,7 +26,7 @@ from companies_house_abm.abm.config import (
     SimulationConfig,
 )
 from companies_house_abm.abm.historical_simulation import HistoricalSimulation
-from companies_house_abm.abm.scenarios import HistoricalScenario
+from companies_house_abm.abm.scenarios import HistoricalScenario, usual_rules
 from companies_house_abm.calibration.scenarios import build_uk_2013_2024
 
 NOTEBOOKS_DIR = Path(__file__).parent.parent / "notebooks"
@@ -100,7 +100,7 @@ class TestHistoricalSimulationNotebook:
             income_growth_path=scenario.income_growth_path[:4],
             actual_hpi=scenario.actual_hpi[:4],
             actual_transactions=scenario.actual_transactions[:4],
-            regulatory_events=[],
+            rules=usual_rules,
         )
 
         hsim = HistoricalSimulation(short_scenario, base_config=config)
@@ -146,9 +146,9 @@ class TestHistoricalSimulationNotebook:
         fig, ax = plt.subplots(figsize=(10, 4))
         ax.plot(quarters, act_prices, "b-", label="Actual")
         ax.plot(quarters, sim_prices, "r--", label="Simulated")
-        for _event in scenario.regulatory_events:
-            if _event.period < len(quarters):
-                ax.axvline(_event.period, color="grey", linestyle=":", alpha=0.4)
+        for _start, _ in scenario.events:
+            if _start < len(quarters):
+                ax.axvline(_start, color="grey", linestyle=":", alpha=0.4)
         ax.legend()
         plt.close(fig)  # prevent display in CI
 

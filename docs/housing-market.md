@@ -199,6 +199,8 @@ for max_ltv in [0.75, 0.85, 0.95]:
     )
 ```
 
+To change a rule part of the way through a run, see [Policies](policies.md).
+
 ### Web Application
 
 The deprecated FastAPI economy simulator webapp includes housing parameters:
@@ -234,12 +236,15 @@ mortgage rate is otherwise held at 3.5%:
 ### Historical Simulation
 
 `companies_house_abm housing simulate-historical` runs the UK from 2013 to 2024. Pay, rents,
-Bank Rate, mortgage rates and changes in the rules come from the period. Average of 20 runs:
+Bank Rate, mortgage rates and [changes in the rules](policies.md) come from the period.
+Averages of 20 runs before the fixes and 32 now:
 
 | 2013–2024 | Before the fixes | Now | Actual |
 |---|---:|---:|---:|
-| Average price in 2024 ÷ 2013 | 0.98 | 1.57 | 1.63 |
-| Typical error in the price (RMSE) | 37% | 7% | |
+| Average price in 2024 ÷ 2013 | 0.98 | 1.54 | 1.63 |
+| Typical error in the price (RMSE) | 37% | 8% | |
+
+Single runs differ a lot: their typical error lies between 3% and 19%.
 
 The run starts from the real price in 2013. No setting was fitted to the later ones, and
 the long-run rise follows from pay.
@@ -250,6 +255,9 @@ the long-run rise follows from pay.
   rose fastest in 2013–2016 and stalled in 2023. The simulated ones rise steadily.
 - Sales barely change. The real market had a rush in 2021, when stamp duty was cut, and a
   slump in 2023.
+
+With `--start 2019Q1`, the run begins from the prices, pay and rules of that quarter. The
+typical error is then 9% (32 runs).
 
 ### Limits
 

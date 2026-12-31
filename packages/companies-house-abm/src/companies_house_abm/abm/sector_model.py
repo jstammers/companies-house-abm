@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import dataclasses
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Unpack
 
 import numpy as np
 
@@ -34,6 +34,8 @@ from companies_house_abm.abm.model import Simulation
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from companies_house_abm.abm.model import EconomyRules
 
 # ---------------------------------------------------------------------------
 # UK macroeconomic calibration constants (ONS, 2023)
@@ -231,6 +233,7 @@ def create_sector_representative_simulation(
     n_banks: int = 5,
     seed: int = 42,
     periods: int = 80,
+    **rules: Unpack[EconomyRules],
 ) -> Simulation:
     """Create a simulation with one representative firm per sector.
 
@@ -248,6 +251,7 @@ def create_sector_representative_simulation(
         n_banks: Number of bank agents.
         seed: Random seed.
         periods: Number of periods in the simulation.
+        **rules: Rules and conditions that differ from the settings.
 
     Returns:
         A :class:`~companies_house_abm.abm.model.Simulation` with 13 sector
@@ -290,15 +294,11 @@ def create_sector_representative_simulation(
         ),
     )
 
-    sim = Simulation(cfg)
+    sim = Simulation(cfg, **rules)
     rng = np.random.default_rng(seed)
-
-    behavior = cfg.firm_behavior
 
     # ── Create one representative firm per sector ──────────────────────────
     for sector_name, profile in SECTOR_PROFILES.items():
-        # Use sector-specific markup, overriding the global config default
-        sector_behavior = dataclasses.replace(behavior, price_markup=profile.markup)
         firm = Firm(
             sim,
             sector=sector_name,
@@ -309,12 +309,11 @@ def create_sector_representative_simulation(
             cash=profile.cash,
             debt=0.0,
             equity=profile.equity,
-            behavior=sector_behavior,
+            markup=profile.markup,
         )
         sim.firms.append(firm)
 
     # ── Create households (distributed across sectors by employment share) ──
-    hh_behavior = cfg.household_behavior
     for _ in range(n_households):
         income = float(
             rng.lognormal(
@@ -336,13 +335,11 @@ def create_sector_representative_simulation(
                 income=income / 4,  # quarterly
                 wealth=wealth,
                 mpc=mpc,
-                behavior=hh_behavior,
             )
         )
 
     # ── Create banks sized to UK banking sector ────────────────────────────
     bank_cfg = cfg.banks
-    bank_behavior = cfg.bank_behavior
     total_capital = UK_BANK_TOTAL_ASSETS * UK_BANK_CAPITAL_RATIO
     per_bank_capital = total_capital / n_banks
 
@@ -353,8 +350,6 @@ def create_sector_representative_simulation(
                 sim,
                 capital=capital,
                 reserves=capital * bank_cfg.reserve_requirement,
-                config=bank_cfg,
-                behavior=bank_behavior,
             )
         )
 

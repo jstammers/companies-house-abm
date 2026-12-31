@@ -17,7 +17,9 @@ from dataclasses import replace
 
 import numpy as np
 
-from companies_house_abm.abm.uk_economy import Policy, UKEconomyConfig
+from companies_house_abm.abm.rules import FlatTax, RaisedRate
+from companies_house_abm.abm.timeline import Timeline
+from companies_house_abm.abm.uk_economy import UKEconomyConfig, UKEconomyRules
 from companies_house_abm.calibration.uk_economy import (
     SEARCH,
     build_uk_economy,
@@ -33,15 +35,37 @@ from companies_house_abm.reporting.stylised_facts import FACTS, measure, toleran
 FITTED = ("1997Q1", "2012Q4")
 HELD_OUT = ("2013Q1", "2026Q3")
 
-POLICIES = {
-    "Policy rate up 1 point, one quarter": Policy(quarters=1, rate=0.01),
-    "Government purchases up 1% of GDP, one year": Policy(quarters=4, government=0.01),
-    "Government purchases up 1% of GDP, for good": Policy(government=0.01),
-    "Transfers up 1% of GDP, for good": Policy(transfers=0.01),
-    "Tax on spending down 2 points": Policy(product_tax=-0.02),
-    "Income tax up 2 points": Policy(income_tax=0.02),
-    "Import prices up 20%, two years": Policy(quarters=8, import_prices=0.20),
-    "Bank capital requirement up 4 points": Policy(capital_requirement=0.04),
+C = UKEconomyConfig()
+SHARE = Timeline(C.government_share)
+POLICIES: dict[str, UKEconomyRules] = {
+    "Policy rate up 1 point, one quarter": {
+        "rate_rule": Timeline(C.rate_rule).during(0, 1, RaisedRate(C.rate_rule, 0.01))
+    },
+    "Government purchases up 1% of GDP, one year": {
+        "public_spending": SHARE.during(0, 4, SHARE.usual + 0.01)
+    },
+    "Government purchases up 1% of GDP, for good": {
+        "public_spending": SHARE.since(0, SHARE.usual + 0.01)
+    },
+    "Transfers up 1% of GDP, for good": {
+        "extra_transfers": Timeline(0.0).since(0, 0.01)
+    },
+    "Tax on spending down 2 points": {
+        "sales_tax": Timeline(C.product_tax).since(0, C.product_tax - 0.02)
+    },
+    "Income tax up 2 points": {
+        "income_tax": Timeline(FlatTax(C.income_tax)).since(
+            0, FlatTax(C.income_tax + 0.02)
+        )
+    },
+    "Import prices up 20%, two years": {
+        "import_price_rise": Timeline(0.0).during(0, 8, 0.20)
+    },
+    "Bank capital requirement up 4 points": {
+        "capital_requirement": Timeline(C.capital_requirement).since(
+            0, C.capital_requirement + 0.04
+        )
+    },
 }
 
 
@@ -82,9 +106,9 @@ def main() -> None:
     years = (1, 2, 3, 5)
     print("\n| Policy | Series |" + "".join(f" Year {y} |" for y in years))
     print("|---|---|" + "---:|" * len(years))
-    for name, policy in POLICIES.items():
+    for name, rules in POLICIES.items():
         result = policy_effect(
-            config, policy, seeds=range(args.seeds), quarters=20, workers=workers
+            config, **rules, seeds=range(args.seeds), quarters=20, workers=workers
         )
         for series in ("gdp_real", "cpi", "unemployment"):
             cells = (result.year(series, year) for year in years)

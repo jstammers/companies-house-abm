@@ -23,9 +23,16 @@ The housing market, energy and separate industries are left out.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, TypedDict, Unpack
 
 import numpy as np
+
+from companies_house_abm.abm.rules import Economy, FlatTax, IncomeLimit, TaylorRule
+from companies_house_abm.abm.timeline import Timeline, delay_all
+
+if TYPE_CHECKING:
+    from companies_house_abm.abm.rules import LoanLimit, RateRule, Tax
 
 
 @dataclass(frozen=True)
@@ -127,39 +134,32 @@ class UKEconomyConfig:
         if not 0 < self.unemployment < 0.5:
             raise ValueError("unemployment must be a fraction between 0 and 0.5")
 
-
-@dataclass(frozen=True)
-class Policy:
-    """A temporary or permanent change, applied from ``start`` for ``quarters``.
-
-    Attributes:
-        start: First quarter of the simulation in which the change applies.
-        quarters: How long it lasts; ``None`` means for good.
-        rate: Added to the policy rate, e.g. ``0.01`` for one percentage point.
-        government: Added to government purchases, as a share of GDP.
-        transfers: Added to social transfers, as a share of GDP.
-        product_tax: Added to the tax rate on household spending.
-        income_tax: Added to the income tax rate.
-        capital_requirement: Added to the bank capital requirement.
-        import_prices: Proportional rise in import prices.
-    """
-
-    start: int = 0
-    quarters: int | None = None
-    rate: float = 0.0
-    government: float = 0.0
-    transfers: float = 0.0
-    product_tax: float = 0.0
-    income_tax: float = 0.0
-    capital_requirement: float = 0.0
-    import_prices: float = 0.0
-
-    def active(self, quarter: int) -> bool:
-        end = float("inf") if self.quarters is None else self.start + self.quarters
-        return self.start <= quarter < end
+    @property
+    def rate_rule(self) -> TaylorRule:
+        """How the central bank sets its rate."""
+        return TaylorRule(
+            target=self.inflation_target,
+            neutral=self.neutral_real_rate,
+            on_inflation=self.taylor_inflation,
+            on_slack=self.taylor_slack,
+            smoothing=self.rate_smoothing,
+            floor=self.rate_floor,
+        )
 
 
-_NO_POLICY = Policy()
+class UKEconomyRules(TypedDict, total=False):
+    """What :class:`UKEconomy` accepts, for functions that pass it on."""
+
+    income_tax: Timeline[Tax]
+    profits_tax: Timeline[Tax]
+    sales_tax: Timeline[float]
+    public_spending: Timeline[float]
+    extra_transfers: Timeline[float]
+    benefit_rate: Timeline[float]
+    rate_rule: Timeline[RateRule]
+    capital_requirement: Timeline[float]
+    loan_limit: Timeline[LoanLimit]
+    import_price_rise: Timeline[float]
 
 
 class UKEconomy:
@@ -168,11 +168,54 @@ class UKEconomy:
     def __init__(
         self,
         config: UKEconomyConfig | None = None,
-        policy: Policy = _NO_POLICY,
         seed: int = 0,
+        *,
+        income_tax: Timeline[Tax] | None = None,
+        profits_tax: Timeline[Tax] | None = None,
+        sales_tax: Timeline[float] | None = None,
+        public_spending: Timeline[float] | None = None,
+        extra_transfers: Timeline[float] | None = None,
+        benefit_rate: Timeline[float] | None = None,
+        rate_rule: Timeline[RateRule] | None = None,
+        capital_requirement: Timeline[float] | None = None,
+        loan_limit: Timeline[LoanLimit] | None = None,
+        import_price_rise: Timeline[float] | None = None,
     ) -> None:
+        """Set up the economy that the settings describe.
+
+        Rules apply from the first quarter on, and do not alter the starting point. The
+        settings give the usual ones. Pass only the ones to change. Amounts are per
+        quarter, so the bands of an income or profits tax are, too.
+
+        Args:
+            config: The settings.
+            seed: Random seed.
+            income_tax: Tax on pay and dividends.
+            profits_tax: Tax on the profits of firms.
+            sales_tax: Tax on household spending as a share of the price before tax.
+            public_spending: Government purchases as a share of GDP.
+            extra_transfers: Payments to all households on top of the usual ones, as a
+                share of GDP.
+            benefit_rate: Unemployment benefit as a share of the average wage.
+            rate_rule: How the central bank sets its rate.
+            capital_requirement: Least capital of the bank as a share of its loans.
+            loan_limit: How much people can borrow for their income.
+            import_price_rise: Rise in import prices from outside the model, as a share.
+        """
         self.config = c = config or UKEconomyConfig()
-        self.policy = policy
+        self.income_tax = income_tax or Timeline(FlatTax(c.income_tax))
+        self.profits_tax = profits_tax or Timeline(FlatTax(c.corporate_tax))
+        self.sales_tax = sales_tax or Timeline(c.product_tax)
+        self.public_spending = public_spending or Timeline(c.government_share)
+        self.extra_transfers = extra_transfers or Timeline(0.0)
+        self.benefit_rate = benefit_rate or Timeline(c.benefit_rate)
+        self.rate_rule = rate_rule or Timeline(c.rate_rule)
+        self.capital_requirement = capital_requirement or Timeline(
+            c.capital_requirement
+        )
+        self.loan_limit = loan_limit or Timeline(IncomeLimit(c.max_loan_to_income))
+        self.import_price_rise = import_price_rise or Timeline(0.0)
+
         self.seed = seed
         self.rng = rng = np.random.default_rng(seed)
         self.quarter = 0
@@ -311,11 +354,11 @@ class UKEconomy:
 
     def step(self) -> dict[str, float]:
         """Advance one quarter and return its national accounts."""
-        # A fresh stream each quarter: runs that differ only in policy then meet the
-        # same random events, so their difference is the effect of the policy
+        # A fresh stream each quarter: runs that differ only in a rule then meet the
+        # same random events, so their difference is the effect of the rule
         self.rng = rng = np.random.default_rng([self.seed, self.quarter])
-        c = self.config
-        policy = self.policy if self.policy.active(self.quarter) else _NO_POLICY
+        c, now = self.config, self.quarter
+        sales_tax = self.sales_tax.at(now)
         n, f = c.n_households, c.n_firms
 
         for name, size in (
@@ -333,7 +376,7 @@ class UKEconomy:
             -c.exchange_rate_response * (self.rate - neutral)
         )
         self.import_price = foreign_price * np.exp(self.shock["import_price"])
-        self.import_price *= 1 + policy.import_prices
+        self.import_price *= 1 + self.import_price_rise.at(now)
         real_gap = self.rate - self.expected_inflation - c.neutral_real_rate
         output_per_worker = self.productivity * self.firm_productivity
 
@@ -358,8 +401,7 @@ class UKEconomy:
 
         # The bank lends less freely when its capital is below what it aims for
         lending = self.loans.sum() + self.mortgage.sum()
-        target_capital = c.capital_requirement + policy.capital_requirement
-        target_capital *= c.capital_buffer
+        target_capital = self.capital_requirement.at(now) * c.capital_buffer
         credit = np.clip(self.bank_equity / lending / target_capital, 0, 1)
 
         # Household income
@@ -370,13 +412,13 @@ class UKEconomy:
         with np.errstate(divide="ignore", invalid="ignore"):
             factor = np.where(paid > 0, wage_bill / paid, 0.0)
         pay *= np.where(employed, factor[self.job], 0.0)
-        benefits = np.where(employed, 0.0, c.benefit_rate * market_wage)
+        benefits = np.where(employed, 0.0, self.benefit_rate.at(now) * market_wage)
         level = self._price_level()
         nominal_trend = self.unit * self.trend * level
-        transfers = (self.transfer + policy.transfers) * nominal_trend
+        transfers = (self.transfer + self.extra_transfers.at(now)) * nominal_trend
         deposit_rate = max(self.rate - c.deposit_spread, 0.0) / 4
         dividends = (self.dividends + self.bank_dividends) * self.ownership
-        income_tax = (c.income_tax + policy.income_tax) * (pay + dividends)
+        income_tax = self.income_tax.at(now).due(pay + dividends)
         mortgage_interest = self.mortgage_rate / 4 * self.mortgage
         income = pay + benefits + transfers + dividends + deposit_rate * self.deposits
         income -= income_tax + mortgage_interest
@@ -385,7 +427,7 @@ class UKEconomy:
 
         # Mortgages move towards the loan a household wants and is allowed
         dearer = self.mortgage_rate - c.mortgage_spread - neutral
-        limit = 4 * c.max_loan_to_income
+        limit = 4 * self.loan_limit.at(now).multiple(self.mortgage_rate)
         multiple = np.minimum(self.loan_to_wage * np.exp(-6 * dearer), limit)
         change = 0.04 * (multiple * market_wage * self.skill - self.mortgage)
         change = np.where(employed, change, np.minimum(change, 0))
@@ -395,7 +437,6 @@ class UKEconomy:
         self.deposits += change
 
         # Demand, in quantities
-        product_tax = c.product_tax + policy.product_tax
         weight = self.share * np.exp(
             c.price_competition * (1 - self.price / (self.share @ self.price))
             + 0.03 * rng.standard_normal(f)
@@ -418,7 +459,7 @@ class UKEconomy:
         budget = spent * self.smooth_income + c.wealth_effect * self.deposits
         budget = np.clip(budget * np.exp(self.shock["demand"]), 0, None)
         budget = np.minimum(budget, 0.95 * np.maximum(self.deposits, 0))
-        consumption = budget / basket / (1 + product_tax)
+        consumption = budget / basket / (1 + sales_tax)
 
         desired = self.capital_output * self.expected
         desired *= np.exp(-c.investment_rate_response * real_gap)
@@ -432,7 +473,8 @@ class UKEconomy:
         nominal_gdp = 4 * nominal_trend * n
         excess_debt = self.bonds / nominal_gdp - c.public_debt / 4
         purchases = self.government * self.trend * (1 - c.debt_response * excess_debt)
-        purchases += policy.government * self.unit * self.trend * n
+        extra_share = self.public_spending.at(now) - c.government_share
+        purchases += extra_share * self.unit * self.trend * n
         exports = self.exports * self.trend * np.exp(self.shock["export"])
         exports *= self.export_ratio**-c.trade_elasticity
 
@@ -457,8 +499,8 @@ class UKEconomy:
         imports = imported * uses.sum()
 
         # Payments by households, the government and the rest of the world
-        self.deposits -= consumption * cost * (1 + product_tax)
-        product_taxes = product_tax * cost * uses[0]
+        self.deposits -= consumption * cost * (1 + sales_tax)
+        product_taxes = sales_tax * cost * uses[0]
         self.foreign += self.import_price * imports - cost * uses[3]
 
         # Firms: interest, tax, investment, dividends and borrowing
@@ -467,7 +509,7 @@ class UKEconomy:
         firm_interest = loan_rate / 4 * self.loans
         surplus = revenue - wage_bill - firm_interest
         profit = surplus - c.depreciation * basket * self.capital
-        corporate_tax = c.corporate_tax * np.maximum(profit, 0)
+        corporate_tax = self.profits_tax.at(now).due(np.maximum(profit, 0))
         buffer = 0.5 * wage_bill
         payout = self.payout * np.maximum(profit - corporate_tax, 0)
         payout += 0.10 * np.maximum(self.cash - 2 * buffer, 0)
@@ -523,10 +565,10 @@ class UKEconomy:
         # Expectations and prices for the next quarter
         self._learn(demand + extra, sales, output)
         self._set_prices(demand, output_per_worker)
-        consumer_price = cost * (1 + product_tax)
+        consumer_price = cost * (1 + sales_tax)
         self.consumer_prices.append(consumer_price)
         inflation = self.consumer_prices[-1] / self.consumer_prices[-5] - 1
-        self._set_rates(inflation, slack, policy)
+        self._set_rates(inflation, slack)
 
         stock_change = output.sum() - sales.sum()
         gdp = revenue.sum() + paid_price * stock_change + product_taxes
@@ -536,7 +578,7 @@ class UKEconomy:
             "gdp_nominal": gdp * to_million,
             "gdp_real": output.sum() / (1 - self.tax_take) * to_million,
             "consumption_real": uses[0] * (1 + c.product_tax) * to_million,
-            "consumption_nominal": cost * uses[0] * (1 + product_tax) * to_million,
+            "consumption_nominal": cost * uses[0] * (1 + sales_tax) * to_million,
             "investment_real": uses[1] * to_million,
             "investment_nominal": cost * uses[1] * to_million,
             "government_real": uses[2] * to_million,
@@ -629,17 +671,14 @@ class UKEconomy:
         changing = self.rng.random(c.n_firms) < c.reprice_probability
         self.price[changing] = target[changing]
 
-    def _set_rates(self, inflation: float, slack: float, policy: Policy) -> None:
+    def _set_rates(self, inflation: float, slack: float) -> None:
         c = self.config
         self.expected_inflation = (
             c.expectation_anchor * c.inflation_target
             + (1 - c.expectation_anchor) * inflation
         )
-        rule = c.neutral_real_rate + c.inflation_target
-        rule += c.taylor_inflation * (inflation - c.inflation_target)
-        rule -= c.taylor_slack * slack
-        rate = c.rate_smoothing * self.rate + (1 - c.rate_smoothing) * rule
-        self.rate = max(rate + policy.rate, c.rate_floor)
+        rule = self.rate_rule.at(self.quarter)
+        self.rate = rule.rate(Economy(inflation, slack, self.rate))
         # Most mortgages are fixed for a few years, and bonds for longer
         self.mortgage_rate += 0.12 * (
             self.rate + c.mortgage_spread - self.mortgage_rate
@@ -661,16 +700,16 @@ class UKEconomy:
 def simulate(
     config: UKEconomyConfig | None = None,
     quarters: int = 100,
-    policy: Policy = _NO_POLICY,
     seed: int = 0,
     burn_in: int = 40,
+    **rules: Unpack[UKEconomyRules],
 ) -> dict[str, np.ndarray]:
     """Run the economy and return each series as an array of length ``quarters``.
 
-    The first ``burn_in`` quarters let the firms settle and are dropped. Policy
-    dates count from the end of the burn-in.
+    The first ``burn_in`` quarters let the firms settle and are dropped. The
+    dates of the *rules* count from the end of the burn-in, and what a rule usually
+    says applies during it.
     """
-    shifted = replace(policy, start=policy.start + burn_in)
-    economy = UKEconomy(config, shifted, seed)
+    economy = UKEconomy(config, seed, **delay_all(rules, burn_in))
     rows = [economy.step() for _ in range(burn_in + quarters)][burn_in:]
     return {name: np.array([row[name] for row in rows]) for name in rows[0]}

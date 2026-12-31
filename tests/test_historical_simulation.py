@@ -1,7 +1,7 @@
 """Integration tests for the historical simulation runner.
 
 Uses a short synthetic scenario (4 periods) to verify that parameter
-injection, regulatory events, and result metrics work correctly.
+injection, policies, and result metrics work correctly.
 """
 
 from __future__ import annotations
@@ -24,7 +24,9 @@ from companies_house_abm.abm.historical_simulation import (
     HistoricalSimulation,
 )
 from companies_house_abm.abm.model import PeriodRecord
-from companies_house_abm.abm.scenarios import HistoricalScenario, RegulatoryEvent
+from companies_house_abm.abm.rules import HeldRate
+from companies_house_abm.abm.scenarios import HistoricalScenario
+from companies_house_abm.abm.timeline import Timeline
 from companies_house_abm.reporting.evaluation import evaluate_historical
 
 
@@ -49,7 +51,6 @@ def _mini_scenario() -> HistoricalScenario:
         bank_rate_path=[0.001, 0.001, 0.001, 0.001],
         mortgage_rate_path=[0.025, 0.025, 0.025, 0.025],
         income_growth_path=[0.0, 0.005, 0.005, 0.005],
-        regulatory_events=[],
         actual_hpi=[200_000, 202_000, 205_000, 208_000],
         actual_transactions=[10, 12, 11, 13],
     )
@@ -62,11 +63,12 @@ class TestHistoricalSimulation:
         result = hsim.run()
         assert len(result.records) == 4
 
-    def test_taylor_rule_disabled(self):
+    def test_bank_rate_replaces_the_rule_of_the_central_bank(self):
         scenario = _mini_scenario()
         hsim = HistoricalSimulation(scenario, base_config=_mini_config())
         # Taylor rule should be disabled in the simulation config
-        assert not hsim._sim.config.taylor_rule.active
+        rules = [hsim._sim.rate_rule.at(t) for t in range(4)]
+        assert rules == [HeldRate(rate) for rate in hsim.scenario.bank_rate_path]
 
     def test_bank_rate_injected(self):
         scenario = HistoricalScenario(
@@ -86,21 +88,15 @@ class TestHistoricalSimulation:
                 scenario.bank_rate_path[i], abs=0.001
             )
 
-    def test_regulatory_event_applied(self):
-        event = RegulatoryEvent(
-            period=2,
-            quarter="2020Q3",
-            description="Tighten LTV",
-            mortgage_overrides={"max_ltv": 0.75},
-        )
+    def test_rules_of_the_time_are_applied(self):
+        limit = Timeline(0.90).since(2, 0.75)
         scenario = replace(
-            _mini_scenario(),
-            regulatory_events=[event],
+            _mini_scenario(), rules=lambda _: {"max_loan_to_value": limit}
         )
         hsim = HistoricalSimulation(scenario, base_config=_mini_config())
         result = hsim.run()
         # After period 2, the max_ltv should have been updated
-        assert hsim._sim.config.mortgage.max_ltv == pytest.approx(0.75)
+        assert {bank.max_ltv for bank in hsim._sim.banks} == {0.75}
         assert len(result.records) == 4
 
     def test_wages_follow_the_scenario(self):
@@ -136,8 +132,8 @@ class TestHistoricalSimulation:
         assert wages[1] == pytest.approx(wages[0] / 2)
 
     def test_housing_rules_reach_the_market(self):
-        event = RegulatoryEvent(1, "2020Q2", "x", {}, {"search_share": 0.0})
-        scenario = replace(_mini_scenario(), regulatory_events=[event])
+        nobody = Timeline(0.05).since(1, 0.0)
+        scenario = replace(_mini_scenario(), rules=lambda _: {"buyer_search": nobody})
         result = HistoricalSimulation(scenario, base_config=_mini_config()).run()
         assert sum(result.simulated_transactions[1:]) == 0
 
@@ -277,40 +273,6 @@ class TestHistoricalSimulationEmptyPaths:
         hsim = HistoricalSimulation(scenario, base_config=_mini_config())
         result = hsim.run()
         assert len(result.records) == 2
-
-
-class TestHistoricalSimulationRegEvents:
-    def test_mortgage_override_applied(self):
-        event = RegulatoryEvent(
-            period=1,
-            quarter="2020Q2",
-            description="Tighten DTI",
-            mortgage_overrides={"max_dti": 3.5, "max_ltv": 0.80},
-        )
-        scenario = replace(
-            _mini_scenario(),
-            regulatory_events=[event],
-        )
-        hsim = HistoricalSimulation(scenario, base_config=_mini_config())
-        hsim.run()
-        assert hsim._sim.config.mortgage.max_dti == pytest.approx(3.5)
-        assert hsim._sim.config.mortgage.max_ltv == pytest.approx(0.80)
-
-    def test_housing_override_applied(self):
-
-        event = RegulatoryEvent(
-            period=1,
-            quarter="2020Q2",
-            description="Raise transaction cost",
-            housing_overrides={"transaction_cost": 0.08},
-        )
-        scenario = replace(
-            _mini_scenario(),
-            regulatory_events=[event],
-        )
-        hsim = HistoricalSimulation(scenario, base_config=_mini_config())
-        hsim.run()
-        assert hsim._sim.config.housing_market.transaction_cost == pytest.approx(0.08)
 
 
 class TestPearsonEdgeCases:

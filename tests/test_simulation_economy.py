@@ -9,6 +9,7 @@ import pytest
 
 from companies_house_abm.abm.config import load_config
 from companies_house_abm.abm.model import Simulation
+from companies_house_abm.abm.timeline import Timeline
 
 
 def _money(simulation: Simulation) -> float:
@@ -115,15 +116,12 @@ def _house_price(rate: float, pay: float = 1.0) -> float:
     for seed in (1, 2, 3):
         config = load_config()
         config = replace(config, simulation=replace(config.simulation, seed=seed))
-        simulation = Simulation(config)
+        simulation = Simulation(
+            config,
+            mortgage_rate=Timeline(rate),
+            pay_growth=Timeline(0.0).during(0, 1, pay - 1),
+        )
         simulation.initialize_agents()
-        for bank in simulation.banks:
-            bank.observed_mortgage_rate = rate
-        for household in simulation.households:
-            household.wage *= pay
-        for firm in simulation.firms:
-            firm.wage_rate *= pay
-            firm.wage_bill *= pay
         prices.append(simulation.run(periods=20).records[-1].average_house_price)
     return statistics.mean(prices)
 

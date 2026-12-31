@@ -17,10 +17,17 @@ from companies_house_abm.abm.assets.security import RiskyAsset
 from companies_house_abm.abm.config import (
     FinancialMarketConfig,
     InvestorConfig,
+    MarginConfig,
     RiskyAssetConfig,
 )
 from companies_house_abm.abm.financial_model import FinancialSimulation
-from companies_house_abm.abm.markets.funding import compute_haircuts
+from companies_house_abm.abm.markets.funding import (
+    FixedHaircuts,
+    HeldHaircuts,
+    RiskBasedHaircuts,
+    usual_haircuts,
+)
+from companies_house_abm.abm.timeline import Timeline
 from companies_house_abm.reporting.financial_metrics import (
     autocorrelation,
     excess_kurtosis,
@@ -99,23 +106,18 @@ class TestRiskyAsset:
 class TestFunding:
     def test_haircuts_procyclical(self):
         vol = np.array([0.01, 0.05, 0.20])
-        haircuts = compute_haircuts(
-            vol, var_multiplier=3.0, haircut_min=0.05, haircut_max=0.5
-        )
+        rule = RiskBasedHaircuts(multiplier=3.0, lowest=0.05, highest=0.5)
+        haircuts = rule.haircuts(vol, vol)
         assert haircuts[0] == pytest.approx(0.05)  # floored
         assert haircuts[2] == pytest.approx(0.5)  # capped
         assert haircuts[1] == pytest.approx(0.15)
 
-    def test_haircuts_off_pin_to_minimum(self):
+    def test_haircuts_that_do_not_respond_stay_at_the_minimum(self):
+        margin = MarginConfig(procyclical_haircuts=False)
+        rule = usual_haircuts(margin)
+        assert rule == FixedHaircuts(margin.haircut_min)
         vol = np.array([0.01, 0.05, 0.20])
-        haircuts = compute_haircuts(
-            vol,
-            var_multiplier=3.0,
-            haircut_min=0.05,
-            haircut_max=0.5,
-            procyclical=False,
-        )
-        assert np.allclose(haircuts, 0.05)
+        assert np.allclose(rule.haircuts(vol, vol), margin.haircut_min)
 
 
 class TestLeveragedInvestor:
@@ -129,7 +131,6 @@ class TestLeveragedInvestor:
         inv.opening_holdings = inv.holdings.copy()
         inv.net_debt = 0.0
         inv.defaulted = False
-        inv._config = None
         return inv
 
     def test_equity_and_leverage_identities(self):
@@ -291,10 +292,12 @@ class TestFinancialSimulation:
         shock_day, shock_days = 30, 4
 
         def fire_sale_discount(seed: int, frozen: bool) -> float:
-            sim = FinancialSimulation.from_config(_stress_config(seed))
-            sim.run(shock_day)
+            config = _stress_config(seed)
+            rule = Timeline(usual_haircuts(config.margin))
             if frozen:
-                sim.market.freeze_haircuts()
+                rule = rule.since(shock_day, HeldHaircuts())
+            sim = FinancialSimulation.from_config(config, haircut_rule=rule)
+            sim.run(shock_day)
             discounts = []
             for day in range(20):
                 if day < shock_days:

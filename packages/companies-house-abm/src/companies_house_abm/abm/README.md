@@ -77,15 +77,31 @@ sim.initialize_agents()
 result = sim.run(periods=50)
 ```
 
+### Policies
+
+A rule says how much tax is due, and a timeline says when it applies:
+
+```python
+from companies_house_abm.abm.rules import FlatTax
+from companies_house_abm.abm.timeline import Timeline
+
+rise = Timeline(FlatTax(0.20)).during(8, 12, FlatTax(0.22))
+sim = Simulation(config, income_tax=rise)
+```
+
+See `docs/policies.md`.
+
 ## Module Structure
 
 ```
 abm/
 ├── __init__.py          # Package exports (Simulation, ModelConfig, load_config)
 ├── config.py            # Dataclass configuration and YAML loader
+├── rules.py             # Taxes, interest rate rules and lending limits
+├── timeline.py          # When a rule applies
+├── base.py              # Base classes of the Mesa models and agents
 ├── model.py             # Simulation orchestrator
 ├── agents/
-│   ├── base.py          # Abstract BaseAgent class
 │   ├── firm.py          # Firm agent
 │   ├── household.py     # Household agent
 │   ├── bank.py          # Bank agent (incl. mortgage lending)

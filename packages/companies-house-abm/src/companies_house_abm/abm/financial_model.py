@@ -10,16 +10,21 @@ Implements the core mechanisms M1-M8.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 import numpy as np
-from mesa.model import Model
 
 from companies_house_abm.abm.agents.dealer import Dealer
 from companies_house_abm.abm.agents.investor import LeveragedInvestor
 from companies_house_abm.abm.assets.security import RiskyAsset
+from companies_house_abm.abm.base import ConfiguredModel
 from companies_house_abm.abm.config import FinancialMarketConfig
 from companies_house_abm.abm.markets.asset_market import AssetMarket
-from companies_house_abm.abm.markets.funding import compute_haircuts
+from companies_house_abm.abm.markets.funding import usual_haircuts
+from companies_house_abm.abm.timeline import Timeline
+
+if TYPE_CHECKING:
+    from companies_house_abm.abm.markets.funding import HaircutRule
 
 
 @dataclass
@@ -69,25 +74,41 @@ class FinancialSimulationResult:
         return [r.n_defaults for r in self.records]
 
 
-class FinancialSimulation(Model):
+class FinancialSimulation(ConfiguredModel[FinancialMarketConfig]):
     """Standalone daily leveraged-asset-market simulation."""
 
-    def __init__(self, config: FinancialMarketConfig | None = None) -> None:
-        self.config = config or FinancialMarketConfig()
-        super().__init__(rng=self.config.seed)
+    def __init__(
+        self,
+        config: FinancialMarketConfig | None = None,
+        *,
+        haircut_rule: Timeline[HaircutRule] | None = None,
+    ) -> None:
+        """Create a simulation without agents.
+
+        Args:
+            config: The settings.
+            haircut_rule: How lenders set haircuts, by day. The settings give the usual
+                rule.
+        """
+        config = config or FinancialMarketConfig()
+        super().__init__(config, seed=config.seed)
         self.assets: list[RiskyAsset] = []
         self.investors: list[LeveragedInvestor] = []
         self.dealer: Dealer | None = None
-        self.market = AssetMarket(self.config)
+        self.market = AssetMarket(self)
+        self.haircut_rule = haircut_rule or Timeline(self.market.haircut_rule)
         self.current_day = 0
         self.latest_record = DailyRecord()
 
     @classmethod
     def from_config(
-        cls, config: FinancialMarketConfig | None = None
+        cls,
+        config: FinancialMarketConfig | None = None,
+        *,
+        haircut_rule: Timeline[HaircutRule] | None = None,
     ) -> FinancialSimulation:
         """Create and populate a simulation ready to :meth:`run`."""
-        sim = cls(config)
+        sim = cls(config, haircut_rule=haircut_rule)
         sim.initialize_agents()
         return sim
 
@@ -101,15 +122,9 @@ class FinancialSimulation(Model):
         rng = self.rng
         n_assets = cfg.assets.count
         # Haircut lenders ask at normal volatility; leverage targets refer to it
-        normal_haircut = float(
-            compute_haircuts(
-                np.array([cfg.assets.fundamental_vol]),
-                cfg.margin.var_multiplier,
-                cfg.margin.haircut_min,
-                cfg.margin.haircut_max,
-                cfg.margin.procyclical_haircuts,
-            )[0]
-        )
+        normal = np.array([cfg.assets.fundamental_vol])
+        rule = usual_haircuts(cfg.margin)
+        normal_haircut = float(rule.haircuts(normal, normal)[0])
 
         self.assets = [
             RiskyAsset(
@@ -173,7 +188,6 @@ class FinancialSimulation(Model):
                 target_leverage=float(target_leverages[i]),
                 rebalancing_speed=cfg.investors.rebalancing_speed,
                 normal_haircut=normal_haircut,
-                config=cfg.investors,
             )
             self._seed_portfolio(inv, rng)
             self.investors.append(inv)
@@ -220,6 +234,7 @@ class FinancialSimulation(Model):
     def step(self) -> None:
         """Execute a single trading day using the Mesa model API."""
         self.current_day = self.steps
+        self.market.haircut_rule = self.haircut_rule.at(self.steps - 1)
         state = self.market.step(self.current_day, self.rng)
         self.latest_record = self._record_from_state(state)
 

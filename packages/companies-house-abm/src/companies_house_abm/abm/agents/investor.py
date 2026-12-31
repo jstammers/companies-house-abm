@@ -20,8 +20,6 @@ from mesa import Agent
 if TYPE_CHECKING:
     from mesa import Model
 
-    from companies_house_abm.abm.config import InvestorConfig
-
 
 class LeveragedInvestor(Agent):
     """A leveraged investor holding a basket of risky assets on margin."""
@@ -35,7 +33,6 @@ class LeveragedInvestor(Agent):
         target_leverage: float = 3.0,
         rebalancing_speed: float = 0.25,
         normal_haircut: float = 0.0,
-        config: InvestorConfig | None = None,
     ) -> None:
         super().__init__(model)
         self.basket = basket
@@ -46,7 +43,6 @@ class LeveragedInvestor(Agent):
         self.opening_holdings = np.zeros(n_assets)
         self.net_debt = 0.0
         self.defaulted = False
-        self._config = config
 
     # ------------------------------------------------------------------
     # Balance-sheet identities (§5.3)

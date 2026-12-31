@@ -9,6 +9,16 @@ from typing import Any
 
 import yaml
 
+from companies_house_abm.abm.rules import (
+    HeldRate,
+    IncomeLimit,
+    LoanLimit,
+    RateRule,
+    StressTest,
+    Strictest,
+    TaylorRule,
+)
+
 # The repository root. An installed wheel has no such folder, so load_config()
 # then falls back to the dataclass defaults, which tests keep equal to the file.
 _DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[5] / "config"
@@ -372,6 +382,33 @@ class ModelConfig:
     financial_market: FinancialMarketConfig = field(
         default_factory=FinancialMarketConfig
     )
+
+    @property
+    def rate_rule(self) -> RateRule:
+        """How the central bank sets its rate."""
+        taylor = self.taylor_rule
+        if not taylor.active:
+            return HeldRate(taylor.inflation_target)
+        return TaylorRule(
+            target=taylor.inflation_target,
+            on_inflation=taylor.inflation_coefficient,
+            on_slack=taylor.output_gap_coefficient,
+            smoothing=taylor.interest_rate_smoothing,
+            floor=taylor.lower_bound,
+            ceiling=taylor.upper_bound,
+            # The price index follows the prices of single firms, so a leap in it says
+            # little about the economy
+            noisy_prices=True,
+        )
+
+    @property
+    def loan_limit(self) -> LoanLimit:
+        """How much people can borrow to buy a home."""
+        mortgage = self.mortgage
+        test = StressTest(
+            margin=mortgage.stress_test_buffer, months=mortgage.default_term_months
+        )
+        return Strictest((IncomeLimit(mortgage.max_dti), test))
 
 
 def _extract(raw: dict[str, Any], section: str, *keys: str) -> dict[str, Any]:

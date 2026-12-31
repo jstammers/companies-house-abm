@@ -8,21 +8,24 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from mesa import Agent, Model
+from companies_house_abm.abm.base import EconomyAgent
+from companies_house_abm.abm.rules import FlatTax
 
 if TYPE_CHECKING:
     from typing import Any
 
-    from companies_house_abm.abm.config import (
-        FiscalRuleConfig,
-        TransfersConfig,
-    )
+    from companies_house_abm.abm.base import ConfiguredModel
+    from companies_house_abm.abm.config import ModelConfig
+    from companies_house_abm.abm.rules import Tax
 
 
-class Government(Agent):
+class Government(EconomyAgent):
     """The government agent.
 
     Attributes:
+        income_tax: Tax on the income of households.
+        profits_tax: Tax on the profits of firms.
+        benefit_rate: Unemployment benefit as a share of the average wage.
         tax_revenue: Total tax collected this period.
         expenditure: Government spending this period.
         deficit: Revenue minus expenditure (negative = deficit).
@@ -31,16 +34,12 @@ class Government(Agent):
         spending_ratio: Planned spending as a fraction of GDP.
     """
 
-    def __init__(
-        self,
-        model: Model,
-        *,
-        fiscal_rule: FiscalRuleConfig | None = None,
-        transfers: TransfersConfig | None = None,
-    ) -> None:
+    def __init__(self, model: ConfiguredModel[ModelConfig]) -> None:
         super().__init__(model)
-        self._fiscal = fiscal_rule
-        self._transfers = transfers
+        fiscal = self.config.fiscal_rule
+        self.income_tax: Tax = FlatTax(fiscal.tax_rate_income_base)
+        self.profits_tax: Tax = FlatTax(fiscal.tax_rate_corporate)
+        self.benefit_rate = self.config.transfers.unemployment_benefit_ratio
 
         self.tax_revenue: float = 0.0
         self.expenditure: float = 0.0
@@ -48,9 +47,7 @@ class Government(Agent):
         self.debt: float = 0.0
         self.gdp_estimate: float = 0.0
         self.transfer_spending: float = 0.0
-        self.spending_ratio: float = (
-            fiscal_rule.spending_gdp_ratio if fiscal_rule else 0.40
-        )
+        self.spending_ratio = self._plan = fiscal.spending_gdp_ratio
 
     # ------------------------------------------------------------------
     # Tax collection
@@ -65,15 +62,9 @@ class Government(Agent):
         Returns:
             Tax amount collected.
         """
-        rate = self._fiscal.tax_rate_corporate if self._fiscal else 0.19
-        tax = max(profits * rate, 0.0)
+        tax = self.profits_tax.due(max(profits, 0.0))
         self.tax_revenue += tax
         return tax
-
-    @property
-    def income_tax_rate(self) -> float:
-        """Share of income that households pay in tax."""
-        return self._fiscal.tax_rate_income_base if self._fiscal else 0.20
 
     def collect_income_tax(self, income: float) -> float:
         """Calculate and return income tax due.
@@ -84,7 +75,7 @@ class Government(Agent):
         Returns:
             Tax amount collected.
         """
-        tax = max(income * self.income_tax_rate, 0.0)
+        tax = self.income_tax.due(max(income, 0.0))
         self.tax_revenue += tax
         return tax
 
@@ -95,6 +86,15 @@ class Government(Agent):
     # ------------------------------------------------------------------
     # Spending
     # ------------------------------------------------------------------
+
+    def plan_spending(self, share: float) -> None:
+        """Plan to spend *share* of GDP.
+
+        The fiscal rule moves spending away from the plan, to keep the deficit near its
+        target. A new plan moves it by as much as the plan changes.
+        """
+        self.spending_ratio += share - self._plan
+        self._plan = share
 
     def calculate_spending(self) -> float:
         """Determine government spending for the period.
@@ -117,10 +117,7 @@ class Government(Agent):
         Returns:
             Total transfer amount.
         """
-        replacement = (
-            self._transfers.unemployment_benefit_ratio if self._transfers else 0.4
-        )
-        total = replacement * average_wage * unemployed_count
+        total = self.benefit_rate * average_wage * unemployed_count
         self.transfer_spending += total
         return total
 
@@ -153,14 +150,14 @@ class Government(Agent):
         Spending falls when the deficit is above its target, and rises when the
         deficit is below it or there is a surplus.
         """
-        if self._fiscal and not self._fiscal.active:
+        if not self.config.fiscal_rule.active:
             return
 
         if self.gdp_estimate <= 0:
             return
 
-        target = self._fiscal.deficit_target if self._fiscal else 0.03
-        speed = self._fiscal.deficit_adjustment_speed if self._fiscal else 0.1
+        target = self.config.fiscal_rule.deficit_target
+        speed = self.config.fiscal_rule.deficit_adjustment_speed
 
         deficit_ratio = -self.deficit / self.gdp_estimate  # deficit is negative
         self.spending_ratio += speed * (target - deficit_ratio)

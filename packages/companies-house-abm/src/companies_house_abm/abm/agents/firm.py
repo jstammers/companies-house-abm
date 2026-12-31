@@ -10,17 +10,18 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING
 
-from mesa import Agent, Model
+from companies_house_abm.abm.base import EconomyAgent
 
 if TYPE_CHECKING:
     from typing import Any
 
     import numpy as np
 
-    from companies_house_abm.abm.config import FirmBehaviorConfig
+    from companies_house_abm.abm.base import ConfiguredModel
+    from companies_house_abm.abm.config import ModelConfig
 
 
-class Firm(Agent):
+class Firm(EconomyAgent):
     """A firm agent initialised from financial data.
 
     Attributes:
@@ -43,7 +44,7 @@ class Firm(Agent):
 
     def __init__(
         self,
-        model: Model,
+        model: ConfiguredModel[ModelConfig],
         *,
         sector: str = "other_services",
         employees: int = 0,
@@ -53,7 +54,7 @@ class Firm(Agent):
         cash: float = 0.0,
         debt: float = 0.0,
         equity: float = 0.0,
-        behavior: FirmBehaviorConfig | None = None,
+        markup: float | None = None,
     ) -> None:
         super().__init__(model)
         self.sector = sector
@@ -70,7 +71,9 @@ class Firm(Agent):
         self.output: float = turnover  # initial output = revenue at p=1
         self.inventory: float = 0.0
         self.profit: float = 0.0
-        self.markup: float = behavior.price_markup if behavior else 0.15
+        if markup is None:
+            markup = self.config.firm_behavior.price_markup
+        self.markup: float = markup
         self.vacancies: int = 0
         self.layoffs: int = 0
         self.wage_rate: float = (wage_bill / employees) if employees > 0 else 0.0
@@ -82,8 +85,6 @@ class Firm(Agent):
 
         # Bounded rationality: satisficing markup heuristic
         self._profit_rate_history: list[float] = []
-
-        self._behavior = behavior
 
     # ------------------------------------------------------------------
     # Step logic
@@ -110,7 +111,7 @@ class Firm(Agent):
 
     def _plan_production(self) -> None:
         """Decide how much to produce based on demand and inventories."""
-        inv_target = self._behavior.inventory_target_ratio if self._behavior else 0.2
+        inv_target = self.config.firm_behavior.inventory_target_ratio
         # Target production to meet expected sales + replenish inventory
         expected_sales = self.turnover / max(self.price, 1e-9)
         desired = expected_sales + inv_target * expected_sales - self.inventory
@@ -124,9 +125,7 @@ class Firm(Agent):
     @property
     def _capacity(self) -> float:
         """The most that the firm's capital can produce in one period."""
-        utilization = (
-            self._behavior.capacity_utilization_target if self._behavior else 0.85
-        )
+        utilization = self.config.firm_behavior.capacity_utilization_target
         return self.capital * utilization
 
     def _determine_labour_demand(self) -> None:
@@ -165,12 +164,7 @@ class Firm(Agent):
         # Bankruptcy check
         if self.equity < 0 and self.capital > 0:
             ratio = self.equity / self.capital
-            threshold = (
-                self._behavior.capacity_utilization_target * -1
-                if self._behavior
-                else -0.5
-            )
-            if ratio < threshold:
+            if ratio < -self.config.firm_behavior.capacity_utilization_target:
                 self.bankrupt = True
 
     def pay_out_profit(self, tax: float) -> float:
@@ -210,16 +204,11 @@ class Firm(Agent):
                 ``markup_noise_std > 0``, Gaussian noise is added to the
                 markup adjustment.
         """
-        if self._behavior:
-            speed = self._behavior.markup_adjustment_speed
-            aspiration = self._behavior.satisficing_aspiration_rate
-            window = self._behavior.satisficing_window
-            noise_std = self._behavior.markup_noise_std
-        else:
-            speed = 0.1
-            aspiration = 0.5
-            window = 4
-            noise_std = 0.0
+        behavior = self.config.firm_behavior
+        speed = behavior.markup_adjustment_speed
+        aspiration = behavior.satisficing_aspiration_rate
+        window = behavior.satisficing_window
+        noise_std = behavior.markup_noise_std
 
         # Track rolling profit rate (profit / turnover)
         profit_rate = self.profit / max(abs(self.turnover), 1e-9)
@@ -285,7 +274,7 @@ class Firm(Agent):
     def aspiration_rate(self) -> float:
         """Rolling average profit rate used as the satisficing aspiration."""
         if not self._profit_rate_history:
-            return self._behavior.satisficing_aspiration_rate if self._behavior else 0.5
+            return self.config.firm_behavior.satisficing_aspiration_rate
         return sum(self._profit_rate_history) / len(self._profit_rate_history)
 
     def get_state(self) -> dict[str, Any]:

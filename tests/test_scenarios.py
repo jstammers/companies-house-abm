@@ -2,37 +2,23 @@
 
 from __future__ import annotations
 
+import math
 from unittest.mock import patch
 
 import pytest
 
-from companies_house_abm.abm.scenarios import HistoricalScenario, RegulatoryEvent
+from companies_house_abm.abm.config import (
+    HousingMarketConfig,
+    ModelConfig,
+    MortgageConfig,
+)
+from companies_house_abm.abm.rules import FlatTax
+from companies_house_abm.abm.scenarios import HistoricalScenario
 from companies_house_abm.calibration.scenarios import (
     _compute_growth_rates,
     _series_to_values,
     build_uk_2013_2024,
 )
-
-
-class TestRegulatoryEvent:
-    def test_event_creation(self):
-
-        event = RegulatoryEvent(
-            period=5,
-            quarter="2014Q2",
-            description="MMR",
-            mortgage_overrides={"max_dti": 4.5},
-        )
-        assert event.period == 5
-        assert event.quarter == "2014Q2"
-        assert event.mortgage_overrides == {"max_dti": 4.5}
-        assert event.housing_overrides == {}
-
-    def test_event_frozen(self):
-
-        event = RegulatoryEvent(period=0, quarter="2013Q1", description="x")
-        with pytest.raises(AttributeError):
-            event.period = 10  # type: ignore[misc]
 
 
 class TestHistoricalScenario:
@@ -143,15 +129,64 @@ class TestBuildUk2013_2024:
         assert len(scenario.actual_hpi) == 48
         assert scenario.actual_hpi[0] == pytest.approx(155_385, rel=0.01)
 
-    def test_regulatory_events(self):
+    def test_events(self):
 
         scenario = build_uk_2013_2024()
-        assert len(scenario.regulatory_events) > 0
-        # Events should be sorted by period
-        periods = [e.period for e in scenario.regulatory_events]
-        assert periods == sorted(periods)
-        # All event periods should be within simulation range
-        assert all(0 <= e.period < 48 for e in scenario.regulatory_events)
+        starts = {
+            scenario.quarter_labels[start]: note for start, note in scenario.events
+        }
+        assert list(starts) == sorted(starts)
+        assert "Help to Buy" in starts["2013Q2"]
+        assert "stamp duty holiday" in starts["2020Q3"]
+        assert "Stamp duty holiday ends" in starts["2021Q4"]
+
+    def test_a_later_start_has_the_prices_pay_and_rules_of_its_time(self):
+
+        whole = build_uk_2013_2024()
+        part = whole.between("2020Q1", "2021Q4")
+        assert part.quarter_labels == whole.quarter_labels[28:36]
+        assert part.initial_average_price == whole.actual_hpi[28]
+        assert part.bank_rate_path == whole.bank_rate_path[28:36]
+        assert part.actual_transactions == whole.actual_transactions[28:36]
+        # Pay goes on from where the whole history has it by then
+        growth = [1 + g for g in whole.income_growth_path]
+        assert part.initial_pay_level > 1.1 * whole.initial_pay_level
+        assert part.initial_pay_level * math.prod(growth[28:]) == pytest.approx(
+            whole.initial_pay_level * math.prod(growth)
+        )
+        rules, later = whole.rules(ModelConfig()), part.rules(ModelConfig())
+        assert rules.keys() == later.keys()
+        for period in range(8):
+            assert [t.at(period) for t in later.values()] == [
+                t.at(period + 28) for t in rules.values()
+            ]
+        assert later["max_loan_to_value"].at(0) == 0.95
+        assert [start for start, _ in part.events] == [2, 7]
+
+    def test_usual_rules_come_from_the_settings_of_the_run(self):
+
+        market = HousingMarketConfig(search_share=0.2, transaction_cost=0.01)
+        config = ModelConfig(
+            housing_market=market, mortgage=MortgageConfig(max_ltv=0.8, max_dti=3.0)
+        )
+        rules = build_uk_2013_2024().rules(config)
+        assert rules["buyer_search"].at(0) == 0.2
+        assert rules["stamp_duty"].at(0) == FlatTax(0.01)
+        assert rules["max_loan_to_value"].at(0) == 0.8
+        assert rules["loan_limit"].at(0) == config.loan_limit
+
+    @pytest.mark.parametrize(
+        ("start", "end", "message"),
+        [
+            ("2012Q4", "2020Q1", "not between 2013Q1 and 2024Q4"),
+            ("2020Q1", "2025", "not between"),
+            ("2020Q1", "2019Q4", "before the start"),
+        ],
+    )
+    def test_a_part_must_lie_in_the_scenario(self, start, end, message):
+
+        with pytest.raises(ValueError, match=message):
+            build_uk_2013_2024().between(start, end)
 
     def test_initial_average_price(self):
 

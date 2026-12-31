@@ -570,7 +570,7 @@ def simulate_historical(
     """Run a historical UK housing market simulation.
 
     Drives the ABM with actual Bank Rate, mortgage rate, and income
-    data from the specified period, applying regulatory events
+    data from the specified period, with the rules of the time
     (MMR, stamp duty changes, COVID measures) at their historical
     dates.  Compares simulated house prices against actual UK HPI.
 
@@ -600,43 +600,16 @@ def simulate_historical(
     typer.echo(f"Building UK housing scenario ({start} to {end})...")
     scenario = build_uk_2013_2024()
 
-    # Trim scenario to requested window
-    labels = scenario.quarter_labels
-    if start != "2013Q1" or end != "2024Q4":
+    if (start, end) != ("2013Q1", "2024Q4"):
         try:
-            s_idx = labels.index(start)
-        except ValueError:
-            typer.echo(f"Error: invalid start quarter '{start}'", err=True)
+            scenario = scenario.between(start, end)
+        except ValueError as error:
+            typer.echo(f"Error: {error}", err=True)
             raise typer.Exit(code=1) from None
-        try:
-            e_idx = labels.index(end)
-        except ValueError:
-            typer.echo(f"Error: invalid end quarter '{end}'", err=True)
-            raise typer.Exit(code=1) from None
-
-        from dataclasses import replace as dc_replace
-
-        n = e_idx - s_idx + 1
-        scenario = dc_replace(
-            scenario,
-            start_quarter=start,
-            n_periods=n,
-            initial_average_price=scenario.actual_hpi[s_idx],
-            bank_rate_path=scenario.bank_rate_path[s_idx : e_idx + 1],
-            mortgage_rate_path=scenario.mortgage_rate_path[s_idx : e_idx + 1],
-            income_growth_path=scenario.income_growth_path[s_idx : e_idx + 1],
-            regulatory_events=[
-                dc_replace(e, period=e.period - s_idx)
-                for e in scenario.regulatory_events
-                if s_idx <= e.period <= e_idx
-            ],
-            actual_hpi=scenario.actual_hpi[s_idx : e_idx + 1],
-            actual_transactions=scenario.actual_transactions[s_idx : e_idx + 1],
-        )
 
     typer.echo(
         f"Scenario: {scenario.n_periods} periods, "
-        f"{len(scenario.regulatory_events)} regulatory events"
+        f"{len(scenario.events)} changes in the rules"
     )
 
     typer.echo("Running historical simulation...")

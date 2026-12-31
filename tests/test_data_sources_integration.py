@@ -12,6 +12,7 @@ remain valid as the underlying datasets are updated over time.
 
 from __future__ import annotations
 
+import urllib.error
 import urllib.request
 from datetime import date
 from unittest.mock import patch
@@ -65,7 +66,9 @@ def _skip_if_offline() -> None:
     """Raise a skip if the network is not reachable (best-effort check)."""
 
     try:
-        urllib.request.urlopen("https://api.ons.gov.uk/v1", timeout=5)
+        urllib.request.urlopen("https://api.beta.ons.gov.uk/v1", timeout=5)
+    except urllib.error.HTTPError:
+        return  # the service answered, so it can be reached
     except Exception:
         pytest.skip("Network unavailable")
 

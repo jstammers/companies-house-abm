@@ -10,161 +10,94 @@ from unittest.mock import patch
 import pytest
 
 from uk_data.adapters.historical_quarterly import (
+    _BANK_RATE_LEVELS,
+    _HISTORICAL_SERIES_IDS,
     _build_iadb_url,
+    _fallbacks,
     _parse_boe_date,
     _parse_iadb_csv,
-    _quarterly_last,
+    _quarter_end,
+    _quarter_sum,
     _to_quarter_label,
     fetch_all_historical,
     fetch_bank_rate_quarterly,
     fetch_earnings_index_quarterly,
+    fetch_history,
     fetch_hpi_quarterly,
     fetch_mortgage_approvals_quarterly,
     fetch_mortgage_rate_quarterly,
     fetch_transactions_quarterly,
 )
+from uk_data.workflows.historical import HistoricalAdapter
+
+GET_JSON = "uk_data.adapters.historical_quarterly.get_json"
+GET_TEXT = "uk_data.adapters.historical_quarterly.get_text"
+
+
+@pytest.fixture
+def offline():
+    """Make every request fail."""
+    error = OSError("offline")
+    with patch(GET_JSON, side_effect=error), patch(GET_TEXT, side_effect=error):
+        yield
+
 
 # ---------------------------------------------------------------------------
-# Fallback data tests
+# Stored values
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("offline")
 class TestHistoricalFallbacks:
-    def test_hpi_fallback_returns_48_quarters(self):
+    @pytest.mark.parametrize("series", _HISTORICAL_SERIES_IDS)
+    def test_every_series_covers_2013_to_2024(self, series):
+        history = fetch_history(series, "2013Q1", "2024Q4")
+        assert history.quality == "fallback"
+        assert len(history.rows) == 48
+        assert history.rows[0]["quarter"] == "2013Q1"
+        assert history.rows[-1]["quarter"] == "2024Q4"
 
-        with patch(
-            "uk_data.adapters.historical_quarterly.get_json",
-            side_effect=Exception("offline"),
-        ):
-            data = fetch_hpi_quarterly()
-        assert len(data) == 48
-        assert data[0]["quarter"] == "2013Q1"
-        assert data[-1]["quarter"] == "2024Q4"
-        assert all(d["value"] > 0 for d in data)
+    def test_house_prices_match_the_published_index(self):
+        prices = {d["quarter"]: d["value"] for d in fetch_hpi_quarterly()}
+        assert prices["2013Q1"] == pytest.approx(155_000, rel=0.02)
+        assert prices["2024Q4"] == pytest.approx(264_000, rel=0.02)
 
-    def test_hpi_fallback_prices_plausible(self):
+    def test_bank_rate_matches_known_decisions(self):
+        rates = {d["quarter"]: d["value"] for d in fetch_bank_rate_quarterly()}
+        known = {"2013Q1": 0.5, "2016Q3": 0.25, "2020Q1": 0.1, "2023Q3": 5.25}
+        assert {q: rates[q] for q in known} == known
 
-        with patch(
-            "uk_data.adapters.historical_quarterly.get_json",
-            side_effect=Exception("offline"),
-        ):
-            data = fetch_hpi_quarterly()
-        prices = [d["value"] for d in data]
-        # UK average prices should be between £150k and £350k
-        assert all(150_000 <= p <= 350_000 for p in prices)
-        # Prices should generally increase over the decade
-        assert prices[-1] > prices[0]
-
-    def test_bank_rate_fallback(self):
-
-        with patch(
-            "uk_data.adapters.historical_quarterly.get_json",
-            side_effect=Exception("offline"),
-        ):
-            data = fetch_bank_rate_quarterly()
-        assert len(data) == 48
-        # Bank Rate should be between 0 and 6%
-        assert all(0 <= d["value"] <= 6.0 for d in data)
-        # 2013Q1 Bank Rate was 0.50%
-        assert data[0]["value"] == pytest.approx(0.50)
-        # 2020Q1 Bank Rate was cut to 0.10%
-        q2020q1 = next(d for d in data if d["quarter"] == "2020Q1")
-        assert q2020q1["value"] == pytest.approx(0.10)
-
-    def test_mortgage_rate_fallback(self):
-
-        with patch(
-            "uk_data.adapters.historical_quarterly.get_json",
-            side_effect=Exception("offline"),
-        ):
-            data = fetch_mortgage_rate_quarterly()
-        assert len(data) == 48
-        # Mortgage rates should be between 1% and 6%
+    def test_mortgage_rates_plausible(self):
+        data = fetch_mortgage_rate_quarterly()
         assert all(1.0 <= d["value"] <= 6.0 for d in data)
 
-    def test_earnings_index_fallback(self):
+    def test_earnings_index_is_100_in_2015(self):
+        data = fetch_earnings_index_quarterly("2015Q1", "2015Q4")
+        assert sum(d["value"] for d in data) / 4 == pytest.approx(100, abs=0.01)
 
-        with patch(
-            "uk_data.adapters.historical_quarterly.get_json",
-            side_effect=Exception("offline"),
-        ):
-            data = fetch_earnings_index_quarterly()
-        assert len(data) == 48
-        # Earnings index should increase over time (2015=100)
-        assert data[0]["value"] < data[-1]["value"]
+    def test_sales_dip_in_the_first_lockdown(self):
+        sales = {d["quarter"]: d["value"] for d in fetch_transactions_quarterly()}
+        assert sales["2020Q2"] < 0.75 * sales["2019Q2"]
 
-    def test_transactions_fallback(self):
+    def test_mortgage_approvals_positive(self):
+        assert all(d["value"] > 0 for d in fetch_mortgage_approvals_quarterly())
 
-        data = fetch_transactions_quarterly()
-        assert len(data) == 48
-        # Transactions should be positive
-        assert all(d["value"] > 0 for d in data)
-        # COVID dip in 2020Q2
-        q2020q2 = next(d for d in data if d["quarter"] == "2020Q2")
-        q2020q1 = next(d for d in data if d["quarter"] == "2020Q1")
-        assert q2020q2["value"] < q2020q1["value"]
-
-    def test_mortgage_approvals_fallback(self):
-
-        with patch(
-            "uk_data.adapters.historical_quarterly.get_json",
-            side_effect=Exception("offline"),
-        ):
-            data = fetch_mortgage_approvals_quarterly()
-        assert len(data) == 48
-        assert all(d["value"] > 0 for d in data)
-
-
-# ---------------------------------------------------------------------------
-# Date range filtering
-# ---------------------------------------------------------------------------
-
-
-class TestDateFiltering:
-    def test_custom_start_end(self):
-
-        with patch(
-            "uk_data.adapters.historical_quarterly.get_json",
-            side_effect=Exception("offline"),
-        ):
-            data = fetch_hpi_quarterly(start="2020Q1", end="2022Q4")
+    def test_start_and_end_are_inclusive(self):
+        data = fetch_hpi_quarterly(start="2020Q1", end="2022Q4")
         assert len(data) == 12
-        assert data[0]["quarter"] == "2020Q1"
-        assert data[-1]["quarter"] == "2022Q4"
+        assert (data[0]["quarter"], data[-1]["quarter"]) == ("2020Q1", "2022Q4")
 
-    def test_single_quarter(self):
+    def test_fetch_all_returns_every_series(self):
+        assert set(fetch_all_historical()) == set(_HISTORICAL_SERIES_IDS)
 
-        with patch(
-            "uk_data.adapters.historical_quarterly.get_json",
-            side_effect=Exception("offline"),
-        ):
-            data = fetch_bank_rate_quarterly(start="2023Q3", end="2023Q3")
-        assert len(data) == 1
-        assert data[0]["quarter"] == "2023Q3"
+    def test_failure_reason_is_logged(self, caplog):
+        fetch_hpi_quarterly()
+        assert "Could not fetch live data for hpi: offline" in caplog.text
 
-
-# ---------------------------------------------------------------------------
-# Convenience function
-# ---------------------------------------------------------------------------
-
-
-class TestFetchAllHistorical:
-    def test_returns_all_series(self):
-
-        with patch(
-            "uk_data.adapters.historical_quarterly.get_json",
-            side_effect=Exception("offline"),
-        ):
-            result = fetch_all_historical()
-        assert "hpi" in result
-        assert "bank_rate" in result
-        assert "mortgage_rate" in result
-        assert "earnings_index" in result
-        assert "transactions" in result
-        assert "mortgage_approvals" in result
-        # Each series should have 48 quarters
-        for key, series in result.items():
-            assert len(series) == 48, f"{key} has {len(series)} entries"
+    def test_adapter_reports_stored_values(self):
+        series = HistoricalAdapter().fetch_series("gdp_real", end="2024Q4")
+        assert series.metadata["source_quality"] == "fallback"
+        assert series.seasonal_adjustment == "SA"
 
 
 # ---------------------------------------------------------------------------
@@ -173,33 +106,13 @@ class TestFetchAllHistorical:
 
 
 class TestHelpers:
-    def test_quarterly_last_takes_last_month(self):
+    def test_quarter_end_takes_last_month_and_skips_unfinished_quarters(self):
+        monthly = {(2020, 1): 1.0, (2020, 2): 2.0, (2020, 3): 3.0, (2020, 4): 4.0}
+        assert _quarter_end(monthly) == {"2020Q1": 3.0}
 
-        rows = [
-            {"date": "01 Jan 2020", "value": "1.0"},
-            {"date": "01 Feb 2020", "value": "2.0"},
-            {"date": "01 Mar 2020", "value": "3.0"},
-        ]
-        result = _quarterly_last(rows, start="2020Q1", end="2020Q1")
-        assert len(result) == 1
-        assert result[0]["value"] == pytest.approx(3.0)
-
-    def test_quarterly_last_skips_invalid_values(self):
-
-        rows = [
-            {"date": "01 Jan 2020", "value": "n/a"},  # invalid - skipped
-            {"date": "01 Feb 2020", "value": "1.5"},
-        ]
-        result = _quarterly_last(rows, start="2020Q1", end="2020Q1")
-        assert len(result) == 1
-        assert result[0]["value"] == pytest.approx(1.5)
-
-    def test_quarterly_last_skips_unknown_quarter(self):
-
-        # Date with only 1 token → _parse_boe_date returns (0, 0)
-        rows = [{"date": "baddate", "value": "1.0"}]
-        result = _quarterly_last(rows, start="2013Q1", end="2024Q4")
-        assert result == []
+    def test_quarter_sum_needs_all_three_months(self):
+        monthly = {(2020, 1): 1.0, (2020, 2): 2.0, (2020, 3): 3.0, (2020, 4): 4.0}
+        assert _quarter_sum(monthly) == {"2020Q1": 6.0}
 
     def test_to_quarter_label(self):
 
@@ -257,183 +170,85 @@ class TestHelpers:
 
 
 # ---------------------------------------------------------------------------
-# Mock successful API responses
+# Live responses
 # ---------------------------------------------------------------------------
 
 
-class TestFetchWithMockedSuccess:
-    """Test the live-fetch success paths by mocking HTTP responses."""
-
-    def test_fetch_hpi_quarterly_sparql_success(self):
-
-        mock_response = {
-            "results": {
-                "bindings": [
-                    {
-                        "period": {"value": "2020-03"},
-                        "price": {"value": "240000"},
-                    },
-                    {
-                        "period": {"value": "2020-06"},
-                        "price": {"value": "245000"},
-                    },
-                ]
-            }
-        }
-
-        with patch(
-            "uk_data.adapters.historical_quarterly.get_json",
-            return_value=mock_response,
-        ):
-            data = fetch_hpi_quarterly(start="2020Q1", end="2020Q2")
-
-        assert len(data) == 2
-        assert data[0]["quarter"] == "2020Q1"
-        assert data[0]["value"] == pytest.approx(240_000)
-        assert data[1]["quarter"] == "2020Q2"
-
-    def test_fetch_hpi_quarterly_sparql_empty_bindings_falls_back(self):
-
-        # If SPARQL returns empty bindings, should fall back to hardcoded data
-        mock_response = {"results": {"bindings": []}}
-
-        with patch(
-            "uk_data.adapters.historical_quarterly.get_json",
-            return_value=mock_response,
-        ):
-            data = fetch_hpi_quarterly(start="2020Q1", end="2020Q1")
-
-        assert len(data) == 1
-        assert data[0]["quarter"] == "2020Q1"
-
-    def test_fetch_bank_rate_quarterly_success(self):
-
-        csv_text = (
-            "Date,Bank Rate\n01 Jan 2020,0.75\n01 Feb 2020,0.25\n01 Mar 2020,0.10\n"
-        )
-
-        with patch(
-            "uk_data.adapters.historical_quarterly.get_json",
-            return_value=csv_text,
-        ):
-            data = fetch_bank_rate_quarterly(start="2020Q1", end="2020Q1")
-
-        assert len(data) == 1
-        assert data[0]["quarter"] == "2020Q1"
-        assert data[0]["value"] == pytest.approx(0.10)
-
-    def test_fetch_bank_rate_empty_result_falls_back(self):
-
-        # CSV with no parseable data → falls back to hardcoded
-        with patch(
-            "uk_data.adapters.historical_quarterly.get_text",
-            return_value="Date,Rate\nno data here\n",
-        ):
-            data = fetch_bank_rate_quarterly(start="2020Q1", end="2020Q1")
-
-        assert len(data) == 1
-        assert data[0]["quarter"] == "2020Q1"
-
-    def test_fetch_mortgage_rate_quarterly_success(self):
-
-        csv_text = (
-            "Date,Mortgage Rate\n01 Jan 2020,2.5\n01 Feb 2020,2.4\n01 Mar 2020,2.3\n"
-        )
-
-        with patch(
-            "uk_data.adapters.historical_quarterly.get_json",
-            return_value=csv_text,
-        ):
-            data = fetch_mortgage_rate_quarterly(start="2020Q1", end="2020Q1")
-
-        assert len(data) == 1
-        assert data[0]["quarter"] == "2020Q1"
-        assert data[0]["value"] == pytest.approx(2.3)
-
-    def test_fetch_mortgage_rate_empty_falls_back(self):
-
-        with patch(
-            "uk_data.adapters.historical_quarterly.get_text",
-            return_value="no valid csv",
-        ):
-            data = fetch_mortgage_rate_quarterly(start="2020Q1", end="2020Q1")
-
-        assert len(data) == 1
-
-    def test_fetch_earnings_quarterly_success(self):
-
-        mock_response = {
-            "months": [
-                {"date": "2020 JAN", "value": "102.5"},
-                {"date": "2020 FEB", "value": "103.0"},
-                {"date": "2020 MAR", "value": "103.5"},
+def _land_registry_response(values: dict[str, float]) -> dict:
+    return {
+        "results": {
+            "bindings": [
+                {"period": {"value": month}, "value": {"value": str(value)}}
+                for month, value in values.items()
             ]
         }
+    }
 
-        with patch(
-            "uk_data.adapters.historical_quarterly.get_json",
-            return_value=mock_response,
-        ):
-            data = fetch_earnings_index_quarterly(start="2020Q1", end="2020Q1")
 
-        assert len(data) == 1
-        assert data[0]["quarter"] == "2020Q1"
-        assert data[0]["value"] == pytest.approx(103.5)
+class TestLiveResponses:
+    def test_house_prices_use_the_last_month(self):
+        response = _land_registry_response({"2020-02": 1.0, "2020-03": 240_000})
+        with patch(GET_JSON, return_value=response) as get:
+            history = fetch_history("hpi", "2020Q1", "2020Q1")
+        assert history == ([{"quarter": "2020Q1", "value": 240_000}], "live")
+        # refPeriod does not hold the month, so querying it returns nothing
+        assert "refMonth" in get.call_args.args[0]
 
-    def test_fetch_earnings_empty_falls_back(self):
-
-        mock_response = {"months": []}
-
-        with patch(
-            "uk_data.adapters.historical_quarterly.get_json",
-            return_value=mock_response,
-        ):
-            data = fetch_earnings_index_quarterly(start="2020Q1", end="2020Q1")
-
-        assert len(data) == 1  # falls back to hardcoded
-
-    def test_fetch_earnings_invalid_value_skipped(self):
-
-        mock_response = {
-            "months": [
-                {"date": "2020 JAN", "value": "n/a"},
-                {"date": "2020 MAR", "value": "103.0"},
+    def test_sales_are_summed(self):
+        response = _land_registry_response(
+            {"2020-01": 10, "2020-02": 20, "2020-03": 30, "2020-04": 40}
+        )
+        with patch(GET_JSON, return_value=response):
+            assert fetch_transactions_quarterly("2020Q1") == [
+                {"quarter": "2020Q1", "value": 60}
             ]
+
+    def test_empty_response_falls_back(self):
+        with patch(GET_JSON, return_value=_land_registry_response({})):
+            assert fetch_history("hpi", "2020Q1", "2020Q1").quality == "fallback"
+
+    def test_bank_rate_from_the_bank_of_england(self):
+        text = "Date,Bank Rate\n01 Jan 2020,0.75\n01 Feb 2020,0.75\n01 Mar 2020,0.10\n"
+        with patch(GET_TEXT, return_value=text):
+            history = fetch_history("bank_rate", "2020Q1", "2020Q1")
+        assert history == ([{"quarter": "2020Q1", "value": 0.10}], "live")
+
+    def test_bank_rate_worked_out_from_the_overnight_rate(self):
+        def respond(url: str, **_: object) -> str:
+            if "oecd" not in url:
+                return "<html>Access denied</html>"
+            # April shows the rate after the March 2020 cut; March does not
+            return (
+                "TIME_PERIOD,OBS_VALUE\n2020-03,0.35\n2020-04,0.067\n"
+                "2023-10,5.1859\n2024-01,5.1869\n"
+            )
+
+        with patch(GET_TEXT, side_effect=respond):
+            history = fetch_history("bank_rate", "2020Q1", "2023Q4")
+        assert history.quality == "derived"
+        assert {d["quarter"]: d["value"] for d in history.rows} == {
+            "2020Q1": 0.10,
+            "2023Q3": 5.25,
+            "2023Q4": 5.25,
         }
 
-        with patch(
-            "uk_data.adapters.historical_quarterly.get_json",
-            return_value=mock_response,
-        ):
-            data = fetch_earnings_index_quarterly(start="2020Q1", end="2020Q1")
+    def test_stored_bank_rates_are_levels_the_committee_uses(self):
+        assert set(_fallbacks()["bank_rate"].values()) <= set(_BANK_RATE_LEVELS)
 
-        # Only the March value counts (last month of Q1)
-        assert len(data) == 1
-        assert data[0]["value"] == pytest.approx(103.0)
+    def test_ons_series_and_earnings_rebasing(self):
+        quarters = [{"date": f"2015 Q{q}", "value": "480"} for q in range(1, 5)]
+        quarters += [
+            {"date": "2020 Q1", "value": "540"},
+            {"date": "2020 Q2", "value": ""},
+        ]
+        with patch(GET_JSON, return_value={"quarters": quarters}):
+            earnings = fetch_earnings_index_quarterly("2020Q1")
+            gdp = fetch_history("gdp_real", "2020Q1")
+        assert earnings == [{"quarter": "2020Q1", "value": pytest.approx(112.5)}]
+        assert gdp == ([{"quarter": "2020Q1", "value": 540.0}], "live")
 
-    def test_fetch_mortgage_approvals_success(self):
-
-        csv_text = (
-            "Date,Approvals\n01 Jan 2020,60000\n01 Feb 2020,65000\n01 Mar 2020,70000\n"
-        )
-
-        with patch(
-            "uk_data.adapters.historical_quarterly.get_text",
-            return_value=csv_text,
-        ):
-            data = fetch_mortgage_approvals_quarterly(start="2020Q1", end="2020Q1")
-
-        assert len(data) == 1
-        assert data[0]["quarter"] == "2020Q1"
-        # 60000 + 65000 + 70000 = 195000
-        assert data[0]["value"] == 195_000
-
-    def test_fetch_mortgage_approvals_empty_falls_back(self):
-
-        with patch(
-            "uk_data.adapters.historical_quarterly.get_text",
-            return_value="no valid data",
-        ):
-            data = fetch_mortgage_approvals_quarterly(start="2020Q1", end="2020Q1")
-
-        assert len(data) == 1
+    def test_mortgage_approvals_are_summed(self):
+        text = "Date,Approvals\n01 Jan 2020,60\n01 Feb 2020,65\n01 Mar 2020,70\n"
+        with patch(GET_TEXT, return_value=text):
+            data = fetch_mortgage_approvals_quarterly("2020Q1", "2020Q1")
+        assert data == [{"quarter": "2020Q1", "value": 195}]

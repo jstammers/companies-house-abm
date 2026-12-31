@@ -944,6 +944,7 @@ def _offline():
         patch("uk_data.adapters.boe._fetch_bank_rate", return_value=[]),
         patch("uk_data.adapters.land_registry.get_json", side_effect=offline),
         patch("uk_data.adapters.historical_quarterly.get_json", side_effect=offline),
+        patch("uk_data.adapters.historical_quarterly.get_text", side_effect=offline),
         patch(
             "uk_data.adapters.companies_house._stream_to_tempfile",
             side_effect=offline,

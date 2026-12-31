@@ -1,6 +1,6 @@
 """ONS (Office for National Statistics) data fetcher.
 
-Wraps the ONS API (https://api.ons.gov.uk/v1/) and selected static datasets
+Wraps the ONS API (https://api.beta.ons.gov.uk/v1/) and selected static datasets
 to provide UK macroeconomic and housing data for ABM calibration.
 
 Datasets used
@@ -190,6 +190,14 @@ _SERIES_METADATA: dict[str, dict[str, str]] = {
 }
 
 
+def _timeseries_url(series_id: str) -> str:
+    content_uri = _SERIES_URI.get(
+        series_id.upper(),
+        _DEFAULT_URI_TEMPLATE.format(sid=series_id.lower()),
+    )
+    return f"{_ONS_API}/data?uri={quote(content_uri, safe='/')}"
+
+
 def _fetch_timeseries(series_id: str, limit: int = 20) -> list[dict[str, Any]]:
     """Fetch the latest *limit* observations for an ONS time series.
 
@@ -205,14 +213,8 @@ def _fetch_timeseries(series_id: str, limit: int = 20) -> list[dict[str, Any]]:
         List of observation dicts with keys ``"date"`` (str) and
         ``"value"`` (str).
     """
-    sid_upper = series_id.upper()
-    content_uri = _SERIES_URI.get(
-        sid_upper,
-        _DEFAULT_URI_TEMPLATE.format(sid=series_id.lower()),
-    )
-    url = f"{_ONS_API}/data?uri={quote(content_uri, safe='/')}"
     try:
-        data = retry(get_json, url)
+        data = retry(get_json, _timeseries_url(series_id))
     except Exception:
         logger.warning("ONS API unavailable for series %s, returning []", series_id)
         return []
@@ -326,26 +328,11 @@ class ONSAdapter(BaseAdapter):
         msg = f"Invalid ONS date bound: {value!r}"
         raise ValueError(msg)
 
-    @staticmethod
-    def _series_dataset_id(series_id: str) -> str:
-        if series_id in {_UNEMPLOYMENT_RATE_SERIES, _AVERAGE_EARNINGS_SERIES}:
-            return "lms"
-        return "ukea"
-
     def _fetch_series_observations(self, series_id: str) -> list[dict[str, str]]:
-        dataset_id = self._series_dataset_id(series_id)
-        rows = self.get_observation_series(
-            dataset_id,
-            "time-series",
-            "latest",
-            timeseries=series_id,
-            time="*",
-        )
-        return [
-            {"date": date_id, "value": str(item.observation)}
-            for item in rows
-            if (date_id := item.dimensions.get_time_id())
-        ]
+        """Return every observation at the series' own frequency."""
+        frequency = _SERIES_METADATA[series_id]["frequency"]
+        data = retry(get_json, _timeseries_url(series_id))
+        return data["quarters" if frequency == "Q" else "months"]
 
     def get_observation_series(
         self,

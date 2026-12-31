@@ -41,7 +41,7 @@ class TestLandRegistryFallback:
             prices = fetch_regional_prices()
         assert "london" in prices
         assert prices["london"] > prices["north_east"]
-        assert len(prices) == 11
+        assert len(prices) == 12
 
     def test_uk_average_price_fallback(self):
 
@@ -51,6 +51,19 @@ class TestLandRegistryFallback:
         ):
             price = fetch_uk_average_price()
         assert price > 0
+
+    def test_latest_price_wins(self):
+
+        region = "http://landregistry.data.gov.uk/id/region/united-kingdom"
+        rows = [
+            {"region": {"value": region}, "price": {"value": price}}
+            for price in ("272566", "273367")
+        ]
+        with patch(
+            "uk_data.adapters.land_registry.get_json",
+            return_value={"results": {"bindings": rows}},
+        ):
+            assert fetch_uk_average_price() == 272_566
 
     def test_price_by_type(self):
 

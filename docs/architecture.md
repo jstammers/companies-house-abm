@@ -85,9 +85,12 @@ packages/
 │       │   ├── firm_profiles.py      # Firm data profiling and distribution fitting
 │       │   ├── input_output.py       # Published ONS input-output table (static)
 │       │   ├── scenarios.py          # Build historical scenarios from uk_data series
-│       │   └── sweep.py              # Parameter sweeps + sensitivity analysis
+│       │   ├── sweep.py              # Parameter sweeps + sensitivity analysis
+│       │   └── uk_economy.py         # Measure and fit the toy UK economy
 │       ├── reporting/                # Simulation evaluation vs calibration targets
-│       │   └── evaluation.py         # evaluate_simulation, evaluate_historical, reports
+│       │   ├── evaluation.py         # evaluate_simulation, evaluate_historical, reports
+│       │   ├── policy.py             # Effect of a policy: paired runs of the toy UK economy
+│       │   └── stylised_facts.py     # The same business-cycle facts for data and model
 │       ├── webapp/                   # FastAPI economy simulator
 │       │   ├── app.py                # REST API + static file serving
 │       │   ├── models.py             # Pydantic request/response models
@@ -95,6 +98,8 @@ packages/
 │       └── abm/                      # Agent-based model
 │           ├── config.py             # Frozen dataclass configuration + YAML loader
 │           ├── model.py              # Simulation orchestrator
+│           ├── uk_economy.py         # Toy UK economy (docs/uk-economy.md)
+│           ├── farmer/               # Farmer's models (docs/farmer-models.md)
 │           ├── agents/               # Firm, Household, Bank, CentralBank, Government
 │           └── markets/              # Goods, Labour, Credit, Housing
 └── rust-abm/                         # Rust ABM extension (maturin, not a uv member)

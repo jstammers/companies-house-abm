@@ -4,9 +4,13 @@ import datetime
 import inspect
 import sys
 from collections.abc import Generator
+from types import SimpleNamespace
 
+import httpx
 import pytest
 from pydantic import BaseModel
+
+from uk_data.utils import http as _http
 
 
 def pytest_sessionstart(session: pytest.Session) -> None:
@@ -65,3 +69,18 @@ def reset_typer_force_terminal() -> Generator[None]:
 def sample_data() -> dict[str, str]:
     """Provide sample data for tests."""
     return {"key": "value"}
+
+
+@pytest.fixture(autouse=True)
+def _no_network(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep unit tests offline, and skip the waits between download retries."""
+    if request.node.get_closest_marker("integration"):
+        return
+
+    def refuse(_transport: object, request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError(f"unit tests are offline: {request.url}")
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", refuse)
+    monkeypatch.setattr(_http, "time", SimpleNamespace(sleep=lambda _seconds: None))

@@ -8,6 +8,7 @@ Run with::
 
 from __future__ import annotations
 
+import urllib.error
 import urllib.request
 
 import pytest
@@ -23,12 +24,14 @@ from uk_data.utils.http import clear_cache
 
 pytestmark = pytest.mark.integration
 
-_ONS_URL = "https://api.ons.gov.uk/v1"
+_ONS_URL = "https://api.beta.ons.gov.uk/v1"
 
 
 def _skip_if_cannot_reach(url: str) -> None:
     try:
         urllib.request.urlopen(url, timeout=5)
+    except urllib.error.HTTPError:
+        return  # the service answered, so it can be reached
     except Exception:
         pytest.skip(f"Network unavailable or {url} unreachable")
 

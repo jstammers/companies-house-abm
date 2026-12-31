@@ -6,6 +6,12 @@
 
 [tool.uv]
 package = false
+# Vulnerability fix (see `make pysentry` / PYSEC-2026-3654, -3609) for
+# pymdown-extensions, pulled in transitively via mkdocs-material and
+# mkdocstrings-python rather than declared directly.
+constraint-dependencies = [
+    "pymdown-extensions>=11.0.1",
+]
 
 [tool.uv.workspace]
 members = ["packages/*"]
@@ -19,12 +25,12 @@ exclude = ["packages/rust-abm"]
 dev = [
     "pytest>=9.0.0",
     "pytest-cov>=7.0.0",
-    "ruff>=0.14.14",
-    "ty>=0.0.14",
+    "ruff>=0.17.8",
+    "ty>=1.5.0",
     "hatch>=1.16.3",
     "prek>=0.1.0",
-    "pysentry-rs>=0.1.0",
-    "cryptography>=46.0.6",
+    "pysentry-rs>=0.5.1",
+    "cryptography>=50.0.0",
     "pygments>=2.20.0",
     "requests>=2.33.0",
     "pylint>=4.0.5",
@@ -32,7 +38,7 @@ dev = [
 docs = [
     "lxml>=6.1.0",
     "mkdocs>=1.6.0",
-    "mkdocs-material>=9.7.0",
+    "mkdocs-material>=9.7.7",
     "mkdocstrings-python>=2.0.1",
 ]
 
@@ -49,14 +55,22 @@ python = ["3.12", "3.13", "3.14"]
 # =============================================================================
 
 [tool.ruff]
-target-version = "py311"
+target-version = "py312"
 line-length = 88
+extend-exclude = [
+    # Agent worktrees are full checkouts of other branches, not this tree
+    ".claude/worktrees",
+]
 src = [
     "packages/companies-house/src",
     "packages/companies-house-abm/src",
     "packages/uk-data/src",
     "tests",
 ]
+
+[tool.ruff.format]
+# Newer ruff also formats code blocks in Markdown; keep docs hand-formatted
+exclude = ["*.md"]
 
 [tool.ruff.lint]
 select = [
@@ -99,26 +113,37 @@ known-first-party = ["companies_house_abm", "companies_house", "uk_data"]
 # Polars stubs don't fully align with ty's inference yet
 invalid-assignment = "ignore"
 # Polars LazyFrame chains: .collect() return type not inferred through Polars stubs
-invalid-return-type = "warn"
+invalid-explicit-return = "warn"
 # Dynamic dict unpacking (**kwargs) for YAML config and Polars stubs
 invalid-argument-type = "warn"
-unresolved-attribute = "warn"
+missing-attribute = "warn"
 not-subscriptable = "ignore"
 # io.RawIOBase stub signatures don't match our TailBuffer.readinto signature
-invalid-method-override = "warn"
+incompatible-method-override = "warn"
 # Optional Rust ABM extension is not built in the default dev environment
-unresolved-import = "warn"
+import-not-found = "warn"
 # ty false positive: confuses Simulation.step override with mesa.Model.step base class
 missing-argument = "warn"
 
+[tool.ty.terminal]
+# ty >= 1.0 exits non-zero on warnings by default; the rules above are
+# deliberately warn-level, so only errors should fail the check.
+error-on-warning = false
+
 [tool.ty.src]
-exclude = ["tests", "packages/uk-data/tests", "packages/uk-data/tests/adapters"]
+exclude = [
+    "tests",
+    "packages/uk-data/tests",
+    "packages/uk-data/tests/adapters",
+    # Agent worktrees are full checkouts of other branches, not this tree
+    ".claude/worktrees",
+]
 
 # kreuzberg is an optional dep — not installed in dev by default
 [[tool.ty.overrides]]
 include = ["packages/companies-house/src/companies_house/ingest/pdf.py"]
 [tool.ty.overrides.rules]
-unresolved-import = "ignore"
+import-not-found = "ignore"
 
 # =============================================================================
 # Pytest

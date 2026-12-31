@@ -15,7 +15,7 @@ make docs           # Build documentation (mkdocs build)
 make docs-serve     # Serve documentation locally
 make pysentry       # Dependency vulnerability scan
 make format         # Auto-format in-place (ruff format .)
-make test-matrix    # Run tests across Python 3.10-3.13 (hatch)
+make test-matrix    # Run tests across Python 3.12-3.14 (hatch)
 make build-rust     # Build optional Rust ABM extension (requires cargo + maturin)
 make benchmark      # Run Python vs Rust ABM performance benchmark
 ```
@@ -62,11 +62,11 @@ ty rule overrides for Polars stubs, optional deps, and dynamic patterns:
 - `invalid-assignment`: ignored
 - `invalid-argument-type`: warn
 - `not-subscriptable`: ignored
-- `unresolved-attribute`: warn
-- `invalid-return-type`: warn
-- `invalid-method-override`: warn (io.RawIOBase stub mismatch for `_TailBuffer`)
-- `unresolved-import`: warn (Rust extension not built in dev by default)
-- `unresolved-import` fully ignored for
+- `missing-attribute`: warn
+- `invalid-explicit-return`: warn
+- `incompatible-method-override`: warn (io.RawIOBase stub mismatch for `_TailBuffer`)
+- `import-not-found`: warn (Rust extension not built in dev by default)
+- `import-not-found` fully ignored for
   `packages/companies-house/src/companies_house/ingest/pdf.py` (optional deps)
 
 ### pyproject.toml TOML Structure Gotcha
@@ -89,6 +89,6 @@ GitHub Actions on push/PR to `main`:
 
 1. Lint: `ruff check` + `ruff format --check`
 2. Type Check: `ty check`
-3. Test: pytest across Python 3.10-3.13 with coverage
+3. Test: pytest across Python 3.12-3.14 with coverage
 4. Security: Gitleaks + pysentry-rs
 5. SAST: Semgrep

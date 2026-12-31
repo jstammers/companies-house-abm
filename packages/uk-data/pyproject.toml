@@ -6,9 +6,9 @@ build-backend = "hatchling.build"
 name = "uk-data"
 version = "0.1.0"
 description = "Standalone UK economic and business data integration package"
-readme = "../../README.md"
+readme = "README.md"
 license = "MIT"
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 authors = [
     { name = "jstammers", email = "jimmy.stammers@gmail.com" },
 ]
@@ -18,17 +18,15 @@ classifiers = [
     "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Typing :: Typed",
 ]
 dependencies = [
     "duckdb>=1.0.0",
     "hishel>=0.1.2",
     "httpx>=0.28.1",
-    "httpx-cache>=0.13.0",
     "numpy>=1.26.0",
     "polars>=1.38.1",
     "pydantic>=2.0.0",

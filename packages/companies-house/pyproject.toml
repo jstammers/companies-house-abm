@@ -34,7 +34,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-xbrl = ["stream-read-xbrl>=0.1.1"]
+xbrl = ["lxml>=6.1.0"]
 pdf = ["kreuzberg>=0.5.0"]
 analysis = ["numpy>=1.26.0", "scipy>=1.11.0"]
 all = ["companies-house[xbrl,pdf,analysis]"]

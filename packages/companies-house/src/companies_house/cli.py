@@ -94,6 +94,7 @@ def ingest(
     (with --db flag for upsert semantics).
     """
     from companies_house.ingest.xbrl import (
+        find_archives,
         get_ingested_zip_basenames,
         infer_start_date,
         ingest_from_stream,
@@ -119,7 +120,7 @@ def ingest(
 
         if use_incremental and output.exists():
             already = get_ingested_zip_basenames(output)
-            all_zips = sorted(effective_dir.glob("*.zip"))
+            all_zips = find_archives(effective_dir)
             pending = [z for z in all_zips if z.name not in already]
             skipped = len(all_zips) - len(pending)
             typer.echo(
@@ -131,7 +132,7 @@ def ingest(
                 raise typer.Exit()
             new_data = ingest_from_zips(pending)
         else:
-            all_zips = sorted(effective_dir.glob("*.zip"))
+            all_zips = find_archives(effective_dir)
             if not all_zips:
                 typer.echo(
                     f"No ZIP files found in {effective_dir}.",
@@ -163,6 +164,52 @@ def ingest(
         existing_path = output if output.exists() else None
         result = merge_and_write(new_data, output, existing_path=existing_path)
         typer.echo(f"Done. {len(result)} total rows in {output}.")
+
+
+@app.command(name="build-dataset")
+def build_dataset_command(
+    archive_dirs: Annotated[
+        list[Path],
+        typer.Argument(help="Folders of Companies House accounts ZIPs."),
+    ],
+    output: Annotated[
+        Path,
+        typer.Option("--output", "-o", help="Parquet file to write."),
+    ],
+    parts_dir: Annotated[
+        Path | None,
+        typer.Option(
+            "--parts-dir",
+            help="Folder for each ZIP's rows (default: beside the output).",
+        ),
+    ] = None,
+    workers: Annotated[
+        int | None,
+        typer.Option("--workers", "-w", min=1, help="Processes to use."),
+    ] = None,
+) -> None:
+    """Read whole folders of accounts ZIPs into one Parquet file.
+
+    Works from disk, so it suits the full archive. ZIPs already read are
+    skipped, so a stopped run can be started again and new files added later.
+    """
+    import logging
+
+    from companies_house.ingest.xbrl import build_dataset, find_archives
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    for directory in archive_dirs:
+        if not directory.is_dir():
+            typer.echo(f"Error: {directory} is not a directory.", err=True)
+            raise typer.Exit(code=1)
+    zip_paths = find_archives(*archive_dirs)
+    if not zip_paths:
+        typer.echo("No ZIP files found.", err=True)
+        raise typer.Exit(code=1)
+    if parts_dir is None:
+        parts_dir = output.with_suffix(".parts")
+    count = build_dataset(zip_paths, output, parts_dir, workers=workers)
+    typer.echo(f"Done. {count} rows in {output}.")
 
 
 @app.command(name="check-company")

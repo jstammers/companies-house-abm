@@ -5,6 +5,7 @@
 - Tests in `tests/` using pytest with class-based organisation.
 - `test_companies_house_*.py` — tests for the `companies_house` package (schema,
   storage, API, PDF).
+- `test_accounts.py` — reading one set of accounts, using small made-up filings.
 - `test_ingest.py` — XBRL ingest tests; imports from `companies_house.ingest.xbrl`
   directly.
 - `test_company_analysis.py` — analysis tests; imports from
@@ -14,8 +15,9 @@
 - `test_abm_*.py` — ABM agent/market/model/config tests.
 - `test_data_sources.py` — data source and calibration tests.
 - `test_layering.py` — data sources stay out of the model, reporting and web app.
-- Mock `stream_read_xbrl_zip`/`stream_read_xbrl_sync` via
-  `unittest.mock.patch` at `companies_house.ingest.xbrl.*`.
+- XBRL ingest tests read real ZIPs of small filings. Only the download is mocked,
+  by patching `accounts_files` and `download_accounts_file` in
+  `companies_house.ingest.xbrl`.
 - DuckDB tests use `:memory:` databases.
 - Coverage sources: `companies_house` and `companies_house_abm`.
 

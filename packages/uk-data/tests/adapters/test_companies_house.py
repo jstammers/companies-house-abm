@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 import pytest
 
+from uk_data.adapters import companies_house
 from uk_data.adapters.companies_house import CompaniesHouseAdapter
 
 
@@ -32,3 +35,24 @@ class TestCompaniesHouseAdapterEntityEventTypes:
     def test_event_types_is_list_of_strings(self) -> None:
         types = CompaniesHouseAdapter().available_event_types()
         assert all(isinstance(t, str) for t in types)
+
+
+class TestAccountsFiles:
+    def test_lists_daily_files_oldest_first(self, monkeypatch) -> None:
+        page = """
+            <a href="Accounts_Bulk_Data-2026-12-30.zip">Accounts  (169.6MiB)</a>
+            <a href="Accounts_Bulk_Data-2026-12-29.zip">Accounts  (125.8MiB)</a>
+            <a href="en_output.html">Something else</a>
+        """
+        monkeypatch.setattr(companies_house, "get_text", lambda *_a, **_k: page)
+        base = "https://download.companieshouse.gov.uk/Accounts_Bulk_Data-"
+        assert companies_house.accounts_files() == [
+            (date(2026, 12, 29), f"{base}2026-12-29.zip"),
+            (date(2026, 12, 30), f"{base}2026-12-30.zip"),
+        ]
+
+    def test_download_returns_the_file(self, monkeypatch, tmp_path) -> None:
+        saved = str(tmp_path / "file.zip")
+        monkeypatch.setattr(companies_house, "_stream_to_tempfile", lambda _url: saved)
+        path = companies_house.download_accounts_file("https://ch.test/file.zip")
+        assert path == tmp_path / "file.zip"

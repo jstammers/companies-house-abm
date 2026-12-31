@@ -1,10 +1,20 @@
-"""What the Mesa models have in common: agents that read settings from their model."""
+"""What the Mesa models have in common.
+
+Agents read settings from their model, and each period leaves a record behind.
+"""
 
 from __future__ import annotations
 
+from dataclasses import fields
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
 from mesa import Agent, Model
 
 from companies_house_abm.abm.config import ModelConfig
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 
 class ConfiguredModel[C](Model):
@@ -27,3 +37,11 @@ class EconomyAgent(Agent[ConfiguredModel[ModelConfig]]):
     def config(self) -> ModelConfig:
         """The settings of the model."""
         return self.model.config
+
+
+def as_series(records: Sequence[Any]) -> dict[str, np.ndarray]:
+    """Turn the records of a run, one dataclass per period, into one array per field."""
+    return {
+        field.name: np.array([getattr(record, field.name) for record in records])
+        for field in fields(records[0])
+    }

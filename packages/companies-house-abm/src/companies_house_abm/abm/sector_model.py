@@ -29,6 +29,7 @@ import numpy as np
 from companies_house_abm.abm.agents.bank import Bank
 from companies_house_abm.abm.agents.firm import Firm
 from companies_house_abm.abm.agents.household import Household
+from companies_house_abm.abm.base import as_series
 from companies_house_abm.abm.config import load_config
 from companies_house_abm.abm.model import Simulation
 
@@ -362,6 +363,27 @@ def create_sector_representative_simulation(
     sim.credit_market.set_agents(sim.firms, sim.banks, rng)
 
     return sim
+
+
+def simulate(
+    config_path: Path | None = None,
+    periods: int = 80,
+    seed: int = 42,
+    *,
+    n_households: int = 10_000,
+    n_banks: int = 5,
+    **rules: Unpack[EconomyRules],
+) -> dict[str, np.ndarray]:
+    """Run the sector model and return each field of its records as an array."""
+    simulation = create_sector_representative_simulation(
+        config_path,
+        n_households=n_households,
+        n_banks=n_banks,
+        seed=seed,
+        periods=periods,
+        **rules,
+    )
+    return as_series(simulation.run().records)
 
 
 def _assign_employment(sim: Simulation, rng: np.random.Generator) -> None:

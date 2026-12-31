@@ -89,7 +89,8 @@ packages/
 │       │   └── uk_economy.py         # Measure and fit the toy UK economy
 │       ├── reporting/                # Simulation evaluation vs calibration targets
 │       │   ├── evaluation.py         # evaluate_simulation, evaluate_historical, reports
-│       │   ├── policy.py             # Effect of a policy: paired runs of the toy UK economy
+│       │   ├── policy.py             # Effect of a policy, in any model
+│       │   ├── runs.py               # Run any model with many seeds (docs/running-models.md)
 │       │   └── stylised_facts.py     # The same business-cycle facts for data and model
 │       ├── webapp/                   # FastAPI economy simulator
 │       │   ├── app.py                # REST API + static file serving

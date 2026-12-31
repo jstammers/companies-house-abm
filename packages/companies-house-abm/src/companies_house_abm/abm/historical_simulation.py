@@ -19,8 +19,9 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Unpack
 
+from companies_house_abm.abm.base import as_series
 from companies_house_abm.abm.config import (
     ModelConfig,
     load_config,
@@ -30,6 +31,8 @@ from companies_house_abm.abm.rules import HeldRate
 from companies_house_abm.abm.timeline import Timeline
 
 if TYPE_CHECKING:
+    import numpy as np
+
     from companies_house_abm.abm.model import EconomyRules
     from companies_house_abm.abm.scenarios import HistoricalScenario
 
@@ -163,12 +166,15 @@ class HistoricalSimulation:
         scenario: The historical scenario to run.
         base_config: Starting model configuration.  If ``None``, loads
             from the default YAML.
+        **changed: Rules that replace those of the time, to see what would have
+            happened with them.
     """
 
     def __init__(
         self,
         scenario: HistoricalScenario,
         base_config: ModelConfig | None = None,
+        **changed: Unpack[EconomyRules],
     ) -> None:
         self.scenario = scenario
         config = self._calibrate_initial_conditions(base_config or load_config())
@@ -178,6 +184,7 @@ class HistoricalSimulation:
             "rate_rule": Timeline(config.rate_rule).following(bank_rate),
             "mortgage_rate": Timeline(None).following(scenario.mortgage_rate_path),
             "pay_growth": Timeline(0.0).following(scenario.income_growth_path),
+            **changed,
         }
         self._sim = Simulation(config, **rules)
         self._sim.initialize_agents()
@@ -228,6 +235,23 @@ class HistoricalSimulation:
             bank_rate_input=scenario.bank_rate_path,
             mortgage_rate_input=scenario.mortgage_rate_path,
         )
+
+
+def simulate(
+    scenario: HistoricalScenario,
+    config: ModelConfig | None = None,
+    seed: int | None = None,
+    **changed: Unpack[EconomyRules],
+) -> dict[str, np.ndarray]:
+    """Run the history and return each field of its records as an array.
+
+    What is *changed* replaces the rules of the time. Without a *seed*, the one in the
+    settings applies.
+    """
+    config = config or load_config()
+    if seed is not None:
+        config = replace(config, simulation=replace(config.simulation, seed=seed))
+    return as_series(HistoricalSimulation(scenario, config, **changed).run().records)
 
 
 # ---------------------------------------------------------------------------

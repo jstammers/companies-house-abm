@@ -9,7 +9,7 @@ Implements the core mechanisms M1-M8.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -17,7 +17,7 @@ import numpy as np
 from companies_house_abm.abm.agents.dealer import Dealer
 from companies_house_abm.abm.agents.investor import LeveragedInvestor
 from companies_house_abm.abm.assets.security import RiskyAsset
-from companies_house_abm.abm.base import ConfiguredModel
+from companies_house_abm.abm.base import ConfiguredModel, as_series
 from companies_house_abm.abm.config import FinancialMarketConfig
 from companies_house_abm.abm.markets.asset_market import AssetMarket
 from companies_house_abm.abm.markets.funding import usual_haircuts
@@ -261,3 +261,21 @@ class FinancialSimulation(ConfiguredModel[FinancialMarketConfig]):
             self.step()
             result.records.append(self.latest_record)
         return result
+
+
+def simulate(
+    config: FinancialMarketConfig | None = None,
+    days: int | None = None,
+    seed: int | None = None,
+    *,
+    haircut_rule: Timeline[HaircutRule] | None = None,
+) -> dict[str, np.ndarray]:
+    """Run the market and return each field of :class:`DailyRecord` as an array.
+
+    Without *days* or a *seed*, those in the settings apply.
+    """
+    config = config or FinancialMarketConfig()
+    if seed is not None:
+        config = replace(config, seed=seed)
+    market = FinancialSimulation.from_config(config, haircut_rule=haircut_rule)
+    return as_series(market.run(days).records)

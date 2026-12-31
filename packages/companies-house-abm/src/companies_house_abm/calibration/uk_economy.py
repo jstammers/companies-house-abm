@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from companies_house_abm.abm.uk_economy import UKEconomyConfig, simulate
+from companies_house_abm.reporting.runs import run_seeds
 from companies_house_abm.reporting.stylised_facts import FACTS, measure
 from uk_data.adapters.historical_quarterly import fetch_history
 
@@ -159,12 +160,15 @@ def build_uk_economy(
     )
 
 
+def _facts(config: UKEconomyConfig, quarters: int, *, seed: int) -> dict[str, float]:
+    return measure(simulate(config, quarters, seed))
+
+
 def simulated_facts(
     config: UKEconomyConfig, seeds: range, quarters: int = 64
-) -> dict[str, np.ndarray]:
+) -> Mapping[str, np.ndarray]:
     """Measure the facts in one simulation per seed."""
-    runs = [measure(simulate(config, quarters, seed=seed)) for seed in seeds]
-    return {name: np.array([run[name] for run in runs]) for name in FACTS}
+    return run_seeds(partial(_facts, config, quarters), seeds).results
 
 
 def distance(

@@ -14,7 +14,10 @@
   schema.
 - `test_abm_*.py` — ABM agent/market/model/config tests.
 - `test_data_sources.py` — data source and calibration tests.
-- `test_layering.py` — data sources stay out of the model, reporting and web app.
+- `test_layering.py` — data sources stay out of the model, reporting and web app, and the
+  runner knows no model.
+- `test_runs.py` — every model with many seeds, with and without a policy. Add new models
+  to `MODELS` there.
 - XBRL ingest tests read real ZIPs of small filings. Only the download is mocked,
   by patching `accounts_files` and `download_accounts_file` in
   `companies_house.ingest.xbrl`.

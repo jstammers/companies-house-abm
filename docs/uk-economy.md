@@ -12,22 +12,25 @@ balanced, and fit only a few behavioural parameters.
 ## Try a policy
 
 ```python
+from functools import partial
+
 from companies_house_abm.abm.timeline import Timeline
-from companies_house_abm.abm.uk_economy import UKEconomyConfig
-from companies_house_abm.reporting.policy import policy_effect
+from companies_house_abm.abm.uk_economy import UKEconomyConfig, simulate
+from companies_house_abm.reporting import policy_effect
 
 config = UKEconomyConfig()
 usual = config.government_share
 spending = Timeline(usual).during(0, 4, usual + 0.01)
-result = policy_effect(config, public_spending=spending)
-effect, standard_error = result.year("gdp_real", 1)
+effect = policy_effect(
+    partial(simulate, config, quarters=24), seeds=range(100), public_spending=spending
+)
+first_year = effect.percent("gdp_real").over(0, 4)
+first_year.mean, first_year.error
 ```
 
 [Policies](policies.md) lists the taxes and other rules that can change. Quarter 0 is the
-first one measured.
-
-Each random seed runs twice, with and without the policy, and meets the same random
-events both times. The difference is the effect of the policy.
+first one measured. [Run a model many times](running-models.md) explains how the effect is
+measured.
 
 `uv run python scripts/uk_economy_experiments.py` prints the tables below. Add
 `--fit` to fit the behaviour again.
@@ -123,30 +126,30 @@ runs. The margin covers chance only, not whether the model is right.
 
 | Policy | Series | Year 1 | Year 2 | Year 3 | Year 5 |
 |---|---|---:|---:|---:|---:|
-| Policy rate up 1 point, one quarter | GDP, % | -0.17 ± 0.01 | -0.60 ± 0.06 | -0.06 ± 0.07 | +0.38 ± 0.11 |
-| Policy rate up 1 point, one quarter | Prices, % | -0.17 ± 0.01 | -0.25 ± 0.06 | -0.39 ± 0.07 | -0.27 ± 0.08 |
-| Policy rate up 1 point, one quarter | Unemployment, points | +0.16 ± 0.01 | +0.58 ± 0.06 | +0.04 ± 0.07 | -0.38 ± 0.11 |
-| Government purchases up 1% of GDP, one year | GDP, % | +0.40 ± 0.03 | +0.63 ± 0.06 | -0.42 ± 0.07 | -0.06 ± 0.11 |
-| Government purchases up 1% of GDP, one year | Prices, % | +0.11 ± 0.03 | +0.43 ± 0.06 | +0.52 ± 0.07 | +0.18 ± 0.07 |
-| Government purchases up 1% of GDP, one year | Unemployment, points | -0.41 ± 0.03 | -0.66 ± 0.06 | +0.40 ± 0.07 | +0.03 ± 0.11 |
-| Government purchases up 1% of GDP, for good | GDP, % | +0.40 ± 0.03 | +1.00 ± 0.06 | +0.64 ± 0.07 | -0.01 ± 0.12 |
-| Government purchases up 1% of GDP, for good | Prices, % | +0.11 ± 0.03 | +0.53 ± 0.06 | +1.00 ± 0.08 | +1.59 ± 0.09 |
-| Government purchases up 1% of GDP, for good | Unemployment, points | -0.41 ± 0.03 | -1.04 ± 0.06 | -0.69 ± 0.07 | -0.06 ± 0.11 |
-| Transfers up 1% of GDP, for good | GDP, % | +0.23 ± 0.03 | +0.72 ± 0.06 | +0.53 ± 0.07 | +0.07 ± 0.11 |
-| Transfers up 1% of GDP, for good | Prices, % | +0.07 ± 0.02 | +0.35 ± 0.06 | +0.71 ± 0.07 | +1.19 ± 0.08 |
-| Transfers up 1% of GDP, for good | Unemployment, points | -0.23 ± 0.03 | -0.74 ± 0.06 | -0.56 ± 0.07 | -0.12 ± 0.11 |
-| Tax on spending down 2 points | GDP, % | +0.37 ± 0.03 | +1.49 ± 0.08 | +1.35 ± 0.07 | -0.60 ± 0.11 |
-| Tax on spending down 2 points | Prices, % | -1.43 ± 0.03 | -1.04 ± 0.06 | -0.48 ± 0.08 | +0.21 ± 0.09 |
-| Tax on spending down 2 points | Unemployment, points | -0.38 ± 0.03 | -1.50 ± 0.07 | -1.38 ± 0.07 | +0.56 ± 0.11 |
-| Income tax up 2 points | GDP, % | -0.33 ± 0.03 | -1.08 ± 0.07 | -0.88 ± 0.07 | +0.09 ± 0.12 |
-| Income tax up 2 points | Prices, % | -0.09 ± 0.03 | -0.37 ± 0.06 | -0.92 ± 0.07 | -1.76 ± 0.08 |
-| Income tax up 2 points | Unemployment, points | +0.34 ± 0.03 | +1.09 ± 0.07 | +0.91 ± 0.07 | -0.00 ± 0.12 |
-| Import prices up 20%, two years | GDP, % | -0.81 ± 0.04 | -3.17 ± 0.11 | -1.10 ± 0.09 | +3.98 ± 0.25 |
-| Import prices up 20%, two years | Prices, % | +4.14 ± 0.04 | +3.67 ± 0.06 | -1.08 ± 0.08 | +0.68 ± 0.18 |
-| Import prices up 20%, two years | Unemployment, points | +0.80 ± 0.04 | +3.14 ± 0.11 | +1.01 ± 0.09 | -4.11 ± 0.22 |
-| Bank capital requirement up 4 points | GDP, % | -0.56 ± 0.03 | -1.35 ± 0.07 | -0.54 ± 0.07 | +0.63 ± 0.12 |
-| Bank capital requirement up 4 points | Prices, % | -0.10 ± 0.03 | -0.45 ± 0.06 | -0.94 ± 0.07 | -1.13 ± 0.10 |
-| Bank capital requirement up 4 points | Unemployment, points | +0.55 ± 0.04 | +1.32 ± 0.07 | +0.48 ± 0.07 | -0.67 ± 0.11 |
+| Policy rate up 1 point, one quarter | GDP, % | -0.17 ± 0.01 | -0.60 ± 0.04 | -0.06 ± 0.05 | +0.38 ± 0.10 |
+| Policy rate up 1 point, one quarter | Prices, % | -0.17 ± 0.01 | -0.25 ± 0.04 | -0.39 ± 0.05 | -0.27 ± 0.07 |
+| Policy rate up 1 point, one quarter | Unemployment, points | +0.16 ± 0.01 | +0.58 ± 0.04 | +0.04 ± 0.05 | -0.38 ± 0.09 |
+| Government purchases up 1% of GDP, one year | GDP, % | +0.40 ± 0.03 | +0.63 ± 0.04 | -0.42 ± 0.06 | -0.06 ± 0.10 |
+| Government purchases up 1% of GDP, one year | Prices, % | +0.11 ± 0.02 | +0.43 ± 0.04 | +0.52 ± 0.05 | +0.18 ± 0.05 |
+| Government purchases up 1% of GDP, one year | Unemployment, points | -0.41 ± 0.02 | -0.66 ± 0.04 | +0.40 ± 0.06 | +0.03 ± 0.09 |
+| Government purchases up 1% of GDP, for good | GDP, % | +0.40 ± 0.03 | +1.00 ± 0.05 | +0.64 ± 0.06 | -0.01 ± 0.10 |
+| Government purchases up 1% of GDP, for good | Prices, % | +0.11 ± 0.02 | +0.53 ± 0.04 | +1.00 ± 0.06 | +1.59 ± 0.08 |
+| Government purchases up 1% of GDP, for good | Unemployment, points | -0.41 ± 0.02 | -1.04 ± 0.05 | -0.69 ± 0.06 | -0.06 ± 0.09 |
+| Transfers up 1% of GDP, for good | GDP, % | +0.23 ± 0.02 | +0.72 ± 0.05 | +0.53 ± 0.05 | +0.07 ± 0.09 |
+| Transfers up 1% of GDP, for good | Prices, % | +0.07 ± 0.02 | +0.35 ± 0.04 | +0.71 ± 0.06 | +1.19 ± 0.06 |
+| Transfers up 1% of GDP, for good | Unemployment, points | -0.23 ± 0.02 | -0.74 ± 0.04 | -0.56 ± 0.05 | -0.12 ± 0.09 |
+| Tax on spending down 2 points | GDP, % | +0.37 ± 0.02 | +1.49 ± 0.06 | +1.35 ± 0.05 | -0.60 ± 0.10 |
+| Tax on spending down 2 points | Prices, % | -1.43 ± 0.02 | -1.04 ± 0.04 | -0.48 ± 0.06 | +0.21 ± 0.07 |
+| Tax on spending down 2 points | Unemployment, points | -0.38 ± 0.02 | -1.50 ± 0.06 | -1.38 ± 0.05 | +0.56 ± 0.10 |
+| Income tax up 2 points | GDP, % | -0.33 ± 0.02 | -1.08 ± 0.05 | -0.88 ± 0.05 | +0.09 ± 0.10 |
+| Income tax up 2 points | Prices, % | -0.09 ± 0.02 | -0.37 ± 0.04 | -0.92 ± 0.05 | -1.76 ± 0.07 |
+| Income tax up 2 points | Unemployment, points | +0.34 ± 0.02 | +1.09 ± 0.05 | +0.91 ± 0.05 | -0.00 ± 0.10 |
+| Import prices up 20%, two years | GDP, % | -0.81 ± 0.03 | -3.17 ± 0.09 | -1.10 ± 0.07 | +3.98 ± 0.23 |
+| Import prices up 20%, two years | Prices, % | +4.14 ± 0.03 | +3.67 ± 0.05 | -1.08 ± 0.07 | +0.68 ± 0.17 |
+| Import prices up 20%, two years | Unemployment, points | +0.80 ± 0.03 | +3.14 ± 0.09 | +1.01 ± 0.07 | -4.11 ± 0.21 |
+| Bank capital requirement up 4 points | GDP, % | -0.56 ± 0.03 | -1.35 ± 0.05 | -0.54 ± 0.05 | +0.63 ± 0.10 |
+| Bank capital requirement up 4 points | Prices, % | -0.10 ± 0.02 | -0.45 ± 0.05 | -0.94 ± 0.06 | -1.13 ± 0.08 |
+| Bank capital requirement up 4 points | Unemployment, points | +0.55 ± 0.03 | +1.32 ± 0.05 | +0.48 ± 0.05 | -0.67 ± 0.09 |
 
 Compared with published UK estimates:
 

@@ -259,6 +259,23 @@ the long-run rise follows from pay.
 With `--start 2019Q1`, the run begins from the prices, pay and rules of that quarter. The
 typical error is then 9% (32 runs).
 
+The command makes a single run. To [repeat it](running-models.md) with many seeds:
+
+```python
+from functools import partial
+
+import numpy as np
+
+from companies_house_abm.abm.historical_simulation import simulate
+from companies_house_abm.calibration import build_uk_2013_2024
+from companies_house_abm.reporting import run_seeds
+
+scenario = build_uk_2013_2024()
+runs = run_seeds(partial(simulate, scenario), seeds=range(40, 72))
+gap = runs["average_house_price"].by_seed - scenario.actual_hpi
+errors = np.sqrt((gap**2).mean(axis=1)) / np.mean(scenario.actual_hpi)
+```
+
 ### Limits
 
 - **Home ownership cannot change.** Only owner-occupiers and banks sell. Each sale makes one

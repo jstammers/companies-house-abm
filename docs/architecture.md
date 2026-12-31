@@ -15,7 +15,7 @@ tree.
 
 2. **`uk-data`** (`packages/uk-data/`) — Unified UK data-loading layer. Source
    **adapters** (Companies House REST + bulk, ONS, BoE, HMRC, Land Registry,
-   EPC, historical), **workflows** (high-level `fetch_*` helpers),
+   EPC, historical, regional), **workflows** (high-level `fetch_*` helpers),
    **transformers**, typed **models** (`TimeSeries`, `Entity`, `Event`),
    **storage** (`RawStore`/`CanonicalStore`), and a `UKDataClient`. This is the
    single home for external data retrieval.
@@ -63,7 +63,7 @@ packages/
 │       ├── client.py                 # UKDataClient: source registry front door
 │       ├── registry.py               # Adapter registry
 │       ├── cli.py                    # Typer CLI: fetch-data, sources, get-series, entities, events
-│       ├── adapters/                 # Source-specific fetchers (CH, ONS, BoE, HMRC, LR, EPC, historical)
+│       ├── adapters/                 # Source-specific fetchers (CH, ONS, BoE, HMRC, LR, EPC, historical, regional)
 │       ├── workflows/                # High-level fetch_* helpers (boe, ons, historical, snapshot)
 │       ├── transformers/             # Raw → TimeSeries/Entity/Event transformers
 │       ├── models/                   # Typed records: TimeSeries, Entity, Event
@@ -222,6 +222,7 @@ Optional: `lxml` (xbrl), `kreuzberg` (pdf), `numpy`+`scipy`
 | typer | CLI framework |
 | pydantic | Typed response/record models |
 | httpx | Downloads (via `uk_data.utils.http`) |
+| fastexcel | Reads the regional spreadsheets |
 
 ### companies_house_abm (ABM package)
 
@@ -231,3 +232,8 @@ numpy, scipy, matplotlib, pyyaml, marimo, fastapi, uvicorn, pydantic.
 ### Dev
 
 pytest, pytest-cov, ruff, ty, hatch, prek, pysentry-rs.
+
+### Research
+
+pymc, arviz and geopandas, in the `research` dependency group. Only
+`notebooks/regional_investment.py` uses them.

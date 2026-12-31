@@ -151,3 +151,22 @@ class TestHistoricalSimulationNotebook:
                 ax.axvline(_event.period, color="grey", linestyle=":", alpha=0.4)
         ax.legend()
         plt.close(fig)  # prevent display in CI
+
+
+class TestRegionalInvestmentNotebook:
+    """Check regional_investment.py without running its downloads or sampling."""
+
+    def test_notebook_passes_marimo_check(self):
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "marimo",
+                "check",
+                "--strict",
+                str(NOTEBOOKS_DIR / "regional_investment.py"),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr

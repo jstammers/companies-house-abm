@@ -92,6 +92,10 @@ marimo edit notebooks/firm_data_analysis.py
 # Individual agent explorers
 marimo edit notebooks/firm_agent.py
 marimo edit notebooks/ecosystem.py
+
+# Did places that lost the most public spending fall behind?
+# Maps, linear regressions and a Bayesian hierarchical model (PyMC)
+marimo edit notebooks/regional_investment.py
 ```
 
 #### Launch the deprecated FastAPI web application

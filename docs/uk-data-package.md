@@ -39,6 +39,7 @@ packages/uk-data/
 - Companies House (`companies_house`)
 - Land Registry (`land_registry`)
 - EPC (`epc`)
+- Regional income, wealth, health, demographics and public spending (`regional`)
 
 ## API and Module References
 

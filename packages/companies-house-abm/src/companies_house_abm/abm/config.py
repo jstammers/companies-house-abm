@@ -254,9 +254,8 @@ class RiskyAssetConfig:
     initial_price: float = 100.0
     initial_daily_volume: float = 20_000.0
     volatility_ewma_lambda: float = 0.94
-    # Floor under which realised volatility cannot decay. Since price impact
-    # (M4) scales with realised volatility, an unfloored EWMA can spiral to
-    # zero and permanently freeze the market (see financial_model docs).
+    # Floor under which realised volatility cannot decay: price impact (M4)
+    # scales with it, so zero volatility would mean infinite market depth.
     volatility_floor: float = 0.001
 
 
@@ -279,7 +278,8 @@ class MarginConfig:
 
     haircut_min: float = 0.05
     haircut_max: float = 0.50
-    var_multiplier: float = 3.0
+    # 99% one-tailed VaR over a 10-day close-out: 2.33 * sqrt(10)
+    var_multiplier: float = 7.4
     max_liquidation_rate: float = 0.25  # of position per day
     margin_call_multiple: float = 1.15  # slack above target before a call
     procyclical_haircuts: bool = True
@@ -290,8 +290,11 @@ class MarketLiquidityConfig:
     """Market-depth/liquidity-supply configuration for the financial-crash module."""
 
     impact_coefficient: float = 0.75  # Y in the square-root law
-    permanent_impact_share: float = 0.7
-    resiliency: float = 0.20  # transient impact decay per day
+    # Share of impact that only slow-moving capital reverses (Duffie 2010);
+    # the rest recovers at ``resiliency``.
+    persistent_impact_share: float = 0.7
+    resiliency: float = 0.20  # fast flow digested per day
+    slow_resiliency: float = 0.02  # slow flow digested per day
     dealer_count: int = 5
     dealer_capital_per_dealer: float = 5_000_000.0
     dealer_inventory_limit_ratio: float = 0.02  # of ADV

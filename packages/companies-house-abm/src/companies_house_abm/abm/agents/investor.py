@@ -34,13 +34,16 @@ class LeveragedInvestor(Agent):
         basket: np.ndarray,
         target_leverage: float = 3.0,
         rebalancing_speed: float = 0.25,
+        normal_haircut: float = 0.0,
         config: InvestorConfig | None = None,
     ) -> None:
         super().__init__(model)
         self.basket = basket
         self.target_leverage = target_leverage
         self.rebalancing_speed = rebalancing_speed
+        self.normal_haircut = normal_haircut
         self.holdings = np.zeros(n_assets)
+        self.opening_holdings = np.zeros(n_assets)
         self.net_debt = 0.0
         self.defaulted = False
         self._config = config
@@ -64,9 +67,41 @@ class LeveragedInvestor(Agent):
             return math.inf
         return self.gross_assets(prices) / eq
 
-    def collateral_value(self, prices: np.ndarray, haircuts: np.ndarray) -> float:
-        """Sum of (1 - haircut) x holdings x price across assets."""
-        return float(np.dot(self.holdings * prices, 1.0 - haircuts))
+    def portfolio_haircut(self, prices: np.ndarray, haircuts: np.ndarray) -> float:
+        """Value-weighted haircut on current holdings (basket mean if none)."""
+        value = self.holdings * prices
+        total = value.sum()
+        if total > 0:
+            return float(np.dot(value, haircuts) / total)
+        return float(haircuts[self.basket].mean()) if self.basket.any() else 0.0
+
+    def funded_target(self, prices: np.ndarray, haircuts: np.ndarray) -> float:
+        """Target leverage at current funding terms (M2).
+
+        ``target_leverage`` holds at ``normal_haircut``. Investors use a fixed
+        share of the leverage lenders offer, which is 1 / haircut, so their
+        target moves inversely with haircuts (Adrian & Shin 2010; Aymanns &
+        Farmer 2015). With haircuts held constant it is a fixed target.
+        """
+        haircut = self.portfolio_haircut(prices, haircuts)
+        if haircut <= 0 or self.normal_haircut <= 0:
+            return self.target_leverage
+        return self.target_leverage * self.normal_haircut / haircut
+
+    def leverage_limit(
+        self,
+        prices: np.ndarray,
+        haircuts: np.ndarray,
+        margin_call_multiple: float,
+    ) -> float:
+        """Leverage above which the investor faces a margin call (M3)."""
+        limit = self.funded_target(prices, haircuts) * margin_call_multiple
+        haircut = self.portfolio_haircut(prices, haircuts)
+        return min(limit, 1.0 / haircut) if haircut > 0 else limit
+
+    def start_day(self) -> None:
+        """Record opening holdings, which the daily liquidation cap is set by."""
+        self.opening_holdings = self.holdings.copy()
 
     def in_margin_call(
         self,
@@ -75,16 +110,10 @@ class LeveragedInvestor(Agent):
         margin_call_multiple: float,
     ) -> bool:
         """Whether the leverage or funding constraint is breached (M3)."""
-        if self.defaulted:
+        if self.defaulted or self.equity(prices) <= 0:
             return False
-        eq = self.equity(prices)
-        if eq <= 0:
-            return False
-        over_leverage = (
-            self.leverage(prices) > self.target_leverage * margin_call_multiple
-        )
-        under_collateralised = self.net_debt > self.collateral_value(prices, haircuts)
-        return bool(over_leverage or under_collateralised)
+        limit = self.leverage_limit(prices, haircuts, margin_call_multiple)
+        return bool(self.leverage(prices) > limit)
 
     # ------------------------------------------------------------------
     # Order generation
@@ -93,19 +122,20 @@ class LeveragedInvestor(Agent):
     def desired_orders(
         self,
         prices: np.ndarray,
+        haircuts: np.ndarray,
         mispricing: np.ndarray,
         max_liquidation_rate: float,
+        margin_call_multiple: float,
         mispricing_sensitivity: float = 5.0,
     ) -> np.ndarray:
         """Voluntary rebalancing orders (in shares), paced by
         ``rebalancing_speed`` (M1).
 
         Demand has two components: the *level* of desired exposure scales
-        with the average mispricing across the investor's basket (so a
-        common-factor shock that moves every held asset's fundamental value
-        together still generates real order flow), and the *allocation*
-        within that exposure tilts toward the relatively cheaper assets in
-        the basket via a softmax over each asset's mispricing.
+        with the average mispricing across the investor's basket, up to the
+        limit at which a margin call would follow, and the *allocation* within
+        that exposure tilts toward the relatively cheaper assets in the basket
+        via a softmax over each asset's mispricing.
         """
         if self.defaulted:
             return np.zeros_like(prices)
@@ -118,9 +148,10 @@ class LeveragedInvestor(Agent):
             float(basket_mispricing.mean()) if basket_mispricing.size else 0.0
         )
         effective_leverage = np.clip(
-            self.target_leverage * (1.0 + mispricing_sensitivity * mean_mispricing),
+            self.funded_target(prices, haircuts)
+            * (1.0 + mispricing_sensitivity * mean_mispricing),
             0.1,
-            self.target_leverage * 3.0,
+            max(self.leverage_limit(prices, haircuts, margin_call_multiple), 0.1),
         )
 
         signal = np.where(self.basket, mispricing, 0.0)
@@ -140,30 +171,28 @@ class LeveragedInvestor(Agent):
         max_liquidation_rate: float,
         margin_call_multiple: float,
     ) -> np.ndarray:
-        """Sale required to restore the leverage/funding constraint (M3).
+        """Sale required to restore the breached constraint (M3).
 
-        Sells pro-rata across held positions back to ``target_leverage``,
-        capped at ``max_liquidation_rate`` of each position per day.
+        Sells pro-rata across held positions until leverage is back at the
+        funded target or the hard funding limit, whichever is lower. Sales are
+        capped at ``max_liquidation_rate`` of each *opening* position
+        per day, however many cascade rounds the day has.
         """
         if not self.in_margin_call(prices, haircuts, margin_call_multiple):
             return np.zeros_like(prices)
 
-        eq = self.equity(prices)
-        target_assets = self.target_leverage * eq
-        current_assets = self.gross_assets(prices)
-        sale_value = max(current_assets - target_assets, 0.0)
-        if sale_value <= 0:
+        held_value = self.gross_assets(prices)
+        if held_value <= 0:
             return np.zeros_like(prices)
-
-        held_value = self.holdings * prices
-        total_held_value = held_value.sum()
-        if total_held_value <= 0:
-            return np.zeros_like(prices)
-        sale_fraction = np.clip(sale_value / total_held_value, 0.0, 1.0)
-        desired_sale_shares = sale_fraction * self.holdings
-        max_step = max_liquidation_rate * np.abs(self.holdings)
-        sale_shares = np.minimum(desired_sale_shares, max_step)
-        return -sale_shares
+        allowed_leverage = min(
+            self.funded_target(prices, haircuts),
+            self.leverage_limit(prices, haircuts, margin_call_multiple),
+        )
+        excess = held_value - allowed_leverage * self.equity(prices)
+        sale_fraction = np.clip(excess / held_value, 0.0, 1.0)
+        sold_today = self.opening_holdings - self.holdings
+        remaining = max_liquidation_rate * self.opening_holdings - sold_today
+        return -np.clip(sale_fraction * self.holdings, 0.0, np.maximum(remaining, 0.0))
 
     # ------------------------------------------------------------------
     # Settlement — mark-to-market

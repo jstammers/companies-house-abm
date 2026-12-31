@@ -307,14 +307,15 @@ financial:
   margin:
     haircut_min: 0.05
     haircut_max: 0.50
-    var_multiplier: 3.0
+    var_multiplier: 7.4  # 99% VaR over a 10-day close-out: 2.33 * sqrt(10)
     max_liquidation_rate: 0.25
     margin_call_multiple: 1.15
     procyclical_haircuts: true
   liquidity:
     impact_coefficient: 0.75  # Y in the square-root law (Toth et al. 2011)
-    permanent_impact_share: 0.7
-    resiliency: 0.20
+    persistent_impact_share: 0.7  # reversed only by slow capital (Duffie 2010)
+    resiliency: 0.20  # fast flow digested per day
+    slow_resiliency: 0.02  # slow flow digested per day
     dealer_count: 5
     dealer_capital_per_dealer: 5000000.0
     dealer_inventory_limit_ratio: 0.02

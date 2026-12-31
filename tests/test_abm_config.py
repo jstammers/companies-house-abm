@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from typing import TYPE_CHECKING
 
 import yaml
@@ -10,6 +11,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 from companies_house_abm.abm.config import (
+    _DEFAULT_CONFIG_PATH,
     BankBehaviorConfig,
     BankConfig,
     CreditMarketConfig,
@@ -28,6 +30,7 @@ from companies_house_abm.abm.config import (
     TaylorRuleConfig,
     TransfersConfig,
     load_config,
+    save_config,
 )
 
 # ---------------------------------------------------------------------------
@@ -143,6 +146,11 @@ class TestLoadConfig:
         assert cfg.taylor_rule.inflation_target == 0.02
         assert cfg.fiscal_rule.spending_gdp_ratio == 0.40
 
+    def test_default_file_matches_dataclass_defaults(self):
+        path = _DEFAULT_CONFIG_PATH / "model_parameters.yml"
+        assert path.exists()
+        assert load_config() == load_config(path) == ModelConfig()
+
     def test_load_custom_config(self, tmp_path: Path):
         custom = {
             "simulation": {"periods": 100, "seed": 99},
@@ -173,6 +181,29 @@ class TestLoadConfig:
         path.write_text("")
         cfg = load_config(path)
         assert cfg.simulation.periods == 400
+
+    def test_saved_config_loads_back_unchanged(self, tmp_path: Path):
+        """Every setting is changed, so one that is lost on the way shows up."""
+
+        def change(value):
+            if dataclasses.is_dataclass(value):
+                changes = {
+                    f.name: change(getattr(value, f.name))
+                    for f in dataclasses.fields(value)
+                }
+                return dataclasses.replace(value, **changes)
+            if isinstance(value, bool):
+                return not value
+            if isinstance(value, int | float):
+                return value + 1
+            if isinstance(value, tuple):
+                return tuple(change(item) for item in value)
+            return f"{value}_changed"
+
+        config = change(ModelConfig())
+        path = tmp_path / "saved.yml"
+        save_config(config, path)
+        assert load_config(path) == config
 
     def test_sectors_converted_to_tuple(self):
         cfg = load_config()

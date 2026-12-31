@@ -117,4 +117,4 @@ members = ["src/companies_house"]
 companies-house = { workspace = true }
 ```
 
-The parent package `companies_house_abm` depends on `companies-house[xbrl,analysis]` and provides backward-compatible re-exports through `companies_house_abm.ingest` and `companies_house_abm.company_analysis`.
+`companies_house_abm` does not import this package. It reads the Parquet file that `companies-house ingest` writes (see `companies_house_abm profile-firms`).

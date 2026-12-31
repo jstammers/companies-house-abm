@@ -9,7 +9,9 @@ from typing import Any
 
 import yaml
 
-_DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[3] / "config"
+# The repository root. An installed wheel has no such folder, so load_config()
+# then falls back to the dataclass defaults, which tests keep equal to the file.
+_DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[5] / "config"
 
 
 @dataclass(frozen=True)
@@ -119,7 +121,7 @@ class TaylorRuleConfig:
     inflation_coefficient: float = 1.5
     output_gap_coefficient: float = 0.5
     interest_rate_smoothing: float = 0.8
-    lower_bound: float = 0.02
+    lower_bound: float = 0.001
     upper_bound: float = 0.15
 
 
@@ -358,9 +360,8 @@ def load_config(path: Path | None = None) -> ModelConfig:
     """Load model configuration from a YAML file.
 
     Args:
-        path: Path to a YAML config file.  When *None* the default
-              ``config/model_parameters.yml`` shipped with the package is
-              used.
+        path: Path to a YAML config file.  When *None* the repository's
+              ``config/model_parameters.yml`` is used.
 
     Returns:
         A fully-populated :class:`ModelConfig` instance.
@@ -441,14 +442,36 @@ def load_config(path: Path | None = None) -> ModelConfig:
     )
 
 
+#: Where :func:`load_config` looks for each :class:`ModelConfig` section.
+_YAML_PATHS: dict[str, tuple[str, ...]] = {
+    "simulation": ("simulation",),
+    "firms": ("agents", "firms"),
+    "households": ("agents", "households"),
+    "banks": ("agents", "banks"),
+    "properties": ("agents", "properties"),
+    "firm_behavior": ("behavior", "firms"),
+    "household_behavior": ("behavior", "households"),
+    "bank_behavior": ("behavior", "banks"),
+    "mortgage": ("behavior", "banks", "mortgage"),
+    "goods_market": ("markets", "goods"),
+    "labor_market": ("markets", "labor"),
+    "credit_market": ("markets", "credit"),
+    "housing_market": ("markets", "housing"),
+    "taylor_rule": ("policy", "central_bank", "taylor_rule"),
+    "fiscal_rule": ("policy", "government", "fiscal_rule"),
+    "transfers": ("policy", "government", "transfers"),
+    "financial_market": ("financial",),
+}
+
+
 def config_to_dict(config: ModelConfig) -> dict[str, Any]:
-    """Recursively convert a :class:`ModelConfig` to a plain, YAML-safe dict.
+    """Convert a :class:`ModelConfig` to the YAML layout :func:`load_config` reads.
 
     Nested config dataclasses become nested dicts and tuples become lists, so
-    the result round-trips cleanly through :func:`yaml.dump`.
+    saving a config and loading it again gives back the same config.
     """
 
-    def _convert(obj: object) -> object:
+    def _convert(obj: object) -> Any:
         if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
             return {
                 f.name: _convert(getattr(obj, f.name)) for f in dataclasses.fields(obj)
@@ -457,9 +480,13 @@ def config_to_dict(config: ModelConfig) -> dict[str, Any]:
             return list(obj)
         return obj
 
-    return {
-        f.name: _convert(getattr(config, f.name)) for f in dataclasses.fields(config)
-    }
+    result: dict[str, Any] = {}
+    for f in dataclasses.fields(config):
+        node = result
+        for key in _YAML_PATHS[f.name]:
+            node = node.setdefault(key, {})
+        node.update(_convert(getattr(config, f.name)))
+    return result
 
 
 def save_config(config: ModelConfig, path: Path) -> None:

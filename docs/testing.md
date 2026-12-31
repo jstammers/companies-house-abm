@@ -13,6 +13,7 @@
   schema.
 - `test_abm_*.py` — ABM agent/market/model/config tests.
 - `test_data_sources.py` — data source and calibration tests.
+- `test_layering.py` — data sources stay out of the model, reporting and web app.
 - Mock `stream_read_xbrl_zip`/`stream_read_xbrl_sync` via
   `unittest.mock.patch` at `companies_house.ingest.xbrl.*`.
 - DuckDB tests use `:memory:` databases.

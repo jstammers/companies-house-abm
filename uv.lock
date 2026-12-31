@@ -20,6 +20,7 @@ constraints = [{ name = "pymdown-extensions", specifier = ">=11.0.1" }]
 
 [manifest.dependency-groups]
 dev = [
+    { name = "companies-house", extras = ["xbrl", "analysis"], editable = "packages/companies-house" },
     { name = "cryptography", specifier = ">=50.0.0" },
     { name = "hatch", specifier = ">=1.16.3" },
     { name = "prek", specifier = ">=0.1.0" },
@@ -380,7 +381,7 @@ xbrl = [
 
 [package.metadata]
 requires-dist = [
-    { name = "companies-house", extras = ["xbrl", "pdf", "analysis"], marker = "extra == 'all'" },
+    { name = "companies-house", extras = ["xbrl", "pdf", "analysis"], marker = "extra == 'all'", editable = "packages/companies-house" },
     { name = "duckdb", specifier = ">=1.0.0" },
     { name = "kreuzberg", marker = "extra == 'pdf'", specifier = ">=0.5.0" },
     { name = "marimo", specifier = ">=0.23.0" },
@@ -400,7 +401,6 @@ name = "companies-house-abm"
 version = "0.4.1"
 source = { editable = "packages/companies-house-abm" }
 dependencies = [
-    { name = "companies-house", extra = ["analysis", "xbrl"] },
     { name = "fastapi" },
     { name = "marimo" },
     { name = "matplotlib" },
@@ -419,7 +419,6 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "companies-house", extras = ["xbrl", "analysis"], editable = "packages/companies-house" },
     { name = "fastapi", specifier = ">=0.115.0" },
     { name = "marimo", specifier = ">=0.10.0" },
     { name = "matplotlib", specifier = ">=3.8.0" },
@@ -2986,6 +2985,7 @@ dependencies = [
     { name = "numpy" },
     { name = "polars" },
     { name = "pydantic" },
+    { name = "typer" },
 ]
 
 [package.optional-dependencies]
@@ -3002,6 +3002,7 @@ requires-dist = [
     { name = "pandasdmx", marker = "extra == 'sdmx'", specifier = ">=1.6.0,<2" },
     { name = "polars", specifier = ">=1.38.1" },
     { name = "pydantic", specifier = ">=2.0.0" },
+    { name = "typer", specifier = ">=0.12.0" },
 ]
 provides-extras = ["sdmx"]
 

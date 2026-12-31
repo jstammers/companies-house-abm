@@ -23,6 +23,7 @@ from unittest.mock import MagicMock
 import pytest
 from stream_read_xbrl import _COLUMNS as LIB_COLUMNS
 
+from companies_house.cli import app
 from companies_house.ingest.xbrl import (
     _TailBuffer,
     _zip_bytes_iter,
@@ -37,7 +38,6 @@ from companies_house.ingest.xbrl import (
     merge_and_write,
 )
 from companies_house.schema import COMPANIES_HOUSE_SCHEMA, DEDUP_COLUMNS
-from companies_house_abm.cli import app
 
 # NO_COLOR=1 prevents ANSI colour codes. FORCE_COLOR=None *deletes* the key
 # from os.environ during each test invocation (Click CliRunner treats a None

@@ -19,8 +19,8 @@ packages under `packages/`:
 3. **`companies_house_abm`** — Agent-Based Model of the UK economy. Four
    concerns, one subpackage each: `abm/` (modeling), `calibration/`
    (data→`ModelConfig`, firm profiling, sweeps), `reporting/` (simulation
-   evaluation), and `webapp/` (FastAPI). Depends on `companies-house[xbrl,analysis]`
-   and `uk-data`.
+   evaluation), and `webapp/` (FastAPI). Depends on `uk-data`,
+   which only `calibration/` imports (enforced by `tests/test_layering.py`).
 4. **`companies-house-abm-rust`** (`packages/rust-abm/`) — Optional maturin Rust
    extension; not a uv member, built via `make build-rust`.
 

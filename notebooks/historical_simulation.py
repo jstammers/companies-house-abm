@@ -29,7 +29,7 @@ def _(mo):
     import matplotlib.pyplot as plt
 
     from companies_house_abm.abm.historical_simulation import HistoricalSimulation
-    from companies_house_abm.abm.scenarios import build_uk_2013_2024
+    from companies_house_abm.calibration import build_uk_2013_2024
 
     mo.md("## Setup")
     return HistoricalSimulation, build_uk_2013_2024, plt

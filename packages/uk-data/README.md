@@ -68,6 +68,9 @@ for ev in events[:3]:
 ## CLI
 
 ```bash
+# Save a snapshot of every source (or pick some with --source)
+ukd fetch-data --output ./data/
+
 # Show available data sources
 ukd sources
 
@@ -121,7 +124,8 @@ packages/uk-data/
 │   │   ├── land_registry.py # LandRegistryAdapter
 │   │   ├── companies_house.py  # CompaniesHouseAdapter
 │   │   ├── epc.py           # EPCAdapter
-│   │   └── historical.py    # HistoricalAdapter (utility)
+│   │   └── historical_quarterly.py  # Quarterly housing and rate series
+│   ├── workflows/           # fetch_* helpers, HistoricalAdapter, fetch-data snapshot
 │   ├── models/
 │   │   ├── timeseries.py    # TimeSeries
 │   │   ├── entity.py        # Entity

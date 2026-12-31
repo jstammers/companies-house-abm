@@ -99,6 +99,13 @@ ABM-specific calibration helpers that consume them.
       show_root_heading: true
       show_source: true
 
+### Historical Scenarios
+
+::: companies_house_abm.calibration.scenarios
+    options:
+      show_root_heading: true
+      show_source: true
+
 ### Parameter Sweep
 
 ::: companies_house_abm.calibration.sweep

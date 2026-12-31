@@ -22,6 +22,7 @@ from companies_house_abm.abm.config import (
     BankConfig,
     HouseholdConfig,
     ModelConfig,
+    load_config,
 )
 from companies_house_abm.calibration.from_data import (
     calibrate_banks,
@@ -30,8 +31,8 @@ from companies_house_abm.calibration.from_data import (
     calibrate_io_sectors,
     calibrate_model,
 )
-from companies_house_abm.calibration.input_output import fetch_input_output_table
-from companies_house_abm.cli import app
+from companies_house_abm.calibration.input_output import input_output_table
+from companies_house_abm.cli import app as abm_app
 from uk_data.adapters.companies_house import (
     _normalise,
     _parse_bulk_zip,
@@ -45,6 +46,7 @@ from uk_data.adapters.hmrc import (
     get_national_insurance_rates,
     get_vat_rate,
 )
+from uk_data.cli import app as ukd_app
 from uk_data.utils import http as _http
 from uk_data.utils.http import _CACHE, clear_cache, retry
 from uk_data.workflows.boe import (
@@ -419,39 +421,9 @@ class TestOnsLabourMarket:
         assert data["average_weekly_earnings"] is None
 
 
-class TestOnsInputOutputTable:
-    def test_returns_expected_keys(self) -> None:
-
-        _http.clear_cache()
-        with (
-            patch(
-                "uk_data.adapters.ons.get_json",
-                side_effect=Exception("api down"),
-            ),
-            patch(
-                "uk_data.adapters.ons.retry",
-                side_effect=lambda fn, *args, **kw: fn(*args, **kw),
-            ),
-        ):
-            io = fetch_input_output_table()
-        assert "sectors" in io
-        assert "use_coefficients" in io
-        assert "final_demand_shares" in io
-
+class TestInputOutputTable:
     def test_sectors_match_abm_config(self) -> None:
-
-        _http.clear_cache()
-        with (
-            patch(
-                "uk_data.adapters.ons.get_json",
-                side_effect=Exception("api down"),
-            ),
-            patch(
-                "uk_data.adapters.ons.retry",
-                side_effect=lambda fn, *args, **kw: fn(*args, **kw),
-            ),
-        ):
-            io = fetch_input_output_table()
+        io = input_output_table()
         expected_sectors = {
             "agriculture",
             "manufacturing",
@@ -468,39 +440,16 @@ class TestOnsInputOutputTable:
             "other_services",
         }
         assert set(io["sectors"]) == expected_sectors
+        assert set(io["sector_sic_mapping"]) == expected_sectors
+        assert set(io["use_coefficients"]) == expected_sectors
+        assert set(io["final_demand_shares"]) == expected_sectors
 
-    def test_final_demand_shares_sum_to_approximately_one(self) -> None:
-
-        _http.clear_cache()
-        with (
-            patch(
-                "uk_data.adapters.ons.get_json",
-                side_effect=Exception("api down"),
-            ),
-            patch(
-                "uk_data.adapters.ons.retry",
-                side_effect=lambda fn, *args, **kw: fn(*args, **kw),
-            ),
-        ):
-            io = fetch_input_output_table()
-        total = sum(io["final_demand_shares"].values())
-        assert total == pytest.approx(1.0, abs=0.05)
+    def test_final_demand_shares_sum_to_one(self) -> None:
+        total = sum(input_output_table()["final_demand_shares"].values())
+        assert total == pytest.approx(1.0)
 
     def test_use_coefficients_are_between_zero_and_one(self) -> None:
-
-        _http.clear_cache()
-        with (
-            patch(
-                "uk_data.adapters.ons.get_json",
-                side_effect=Exception("api down"),
-            ),
-            patch(
-                "uk_data.adapters.ons.retry",
-                side_effect=lambda fn, *args, **kw: fn(*args, **kw),
-            ),
-        ):
-            io = fetch_input_output_table()
-        for sector, inputs in io["use_coefficients"].items():
+        for sector, inputs in input_output_table()["use_coefficients"].items():
             for upstream, coeff in inputs.items():
                 assert 0.0 <= coeff <= 1.0, (
                     f"Coefficient {sector}←{upstream}={coeff} out of bounds"
@@ -634,38 +583,15 @@ class TestCalibrateGovernment:
 
 class TestCalibrateIoSectors:
     def test_returns_expected_keys(self) -> None:
-        with (
-            patch(
-                "uk_data.adapters.ons.get_json",
-                side_effect=Exception("api down"),
-            ),
-            patch(
-                "uk_data.adapters.ons.retry",
-                side_effect=lambda fn, *args, **kw: fn(*args, **kw),
-            ),
-        ):
-            data = calibrate_io_sectors()
+        data = calibrate_io_sectors()
         assert "sectors" in data
         assert "use_coefficients" in data
         assert "final_demand_shares" in data
         assert "output_multipliers" in data
 
     def test_output_multipliers_are_above_one(self) -> None:
-
-        _http.clear_cache()
-        with (
-            patch(
-                "uk_data.adapters.ons.get_json",
-                side_effect=Exception("api down"),
-            ),
-            patch(
-                "uk_data.adapters.ons.retry",
-                side_effect=lambda fn, *args, **kw: fn(*args, **kw),
-            ),
-        ):
-            data = calibrate_io_sectors()
         # Leontief multipliers must be ≥ 1
-        for sector, mult in data["output_multipliers"].items():
+        for sector, mult in calibrate_io_sectors()["output_multipliers"].items():
             assert mult >= 1.0, f"Multiplier for {sector} is {mult} < 1"
 
 
@@ -998,52 +924,79 @@ class TestFetchSicCodes:
 
 
 # ---------------------------------------------------------------------------
-# CLI fetch-data command tests
+# CLI tests: `ukd fetch-data` saves raw data, `companies_house_abm calibrate`
+# turns it into a model configuration
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture
+def _offline():
+    """Make every source fail so that commands use published fallback values."""
+    _http.clear_cache()
+    offline = Exception("no network")
+    with (
+        patch("uk_data.adapters.ons.get_json", side_effect=offline),
+        patch(
+            "uk_data.adapters.ons.retry",
+            side_effect=lambda fn, *args, **kw: fn(*args, **kw),
+        ),
+        patch("uk_data.adapters.boe.get_text", side_effect=offline),
+        patch("uk_data.adapters.boe._fetch_bank_rate", return_value=[]),
+        patch("uk_data.adapters.land_registry.get_json", side_effect=offline),
+        patch("uk_data.adapters.historical_quarterly.get_json", side_effect=offline),
+        patch(
+            "uk_data.adapters.companies_house._stream_to_tempfile",
+            side_effect=offline,
+        ),
+    ):
+        yield
+
+
+@pytest.mark.usefixtures("_offline")
 class TestFetchDataCli:
-    def test_fetch_data_help(self) -> None:
+    runner = CliRunner(env={"NO_COLOR": "1"})
 
-        cli_runner = CliRunner(env={"NO_COLOR": "1"})
-        result = cli_runner.invoke(app, ["fetch-data", "--help"])
-        assert result.exit_code == 0
-        assert "fetch" in result.stdout.lower() or "data" in result.stdout.lower()
+    def test_saves_every_source(self, tmp_path: Any) -> None:
+        out = tmp_path / "out"
+        result = self.runner.invoke(ukd_app, ["fetch-data", "--output", str(out)])
+        assert result.exit_code == 0, result.output
+        # The SIC bulk file has no fallback, so it is reported and skipped
+        assert "could not fetch SIC codes" in result.output
+        assert {path.name for path in out.iterdir()} == {
+            "ons_gdp.json",
+            "ons_household_income.json",
+            "ons_savings_ratio.json",
+            "ons_labour_market.json",
+            "ons_housing.json",
+            "boe_rates.json",
+            "hmrc_tax.json",
+            "historical_quarterly.json",
+            "land_registry_prices.json",
+        }
 
-    def test_fetch_data_creates_output_dir(self, tmp_path: Any) -> None:
+    def test_saves_only_requested_sources(self, tmp_path: Any) -> None:
+        result = self.runner.invoke(
+            ukd_app,
+            ["fetch-data", "-o", str(tmp_path), "-s", "boe", "-s", "hmrc"],
+        )
+        assert result.exit_code == 0, result.output
+        assert {path.name for path in tmp_path.iterdir()} == {
+            "boe_rates.json",
+            "hmrc_tax.json",
+        }
 
-        _http.clear_cache()
+    def test_rejects_unknown_source(self, tmp_path: Any) -> None:
+        out = tmp_path / "out"
+        result = self.runner.invoke(
+            ukd_app, ["fetch-data", "-o", str(out), "-s", "nope"]
+        )
+        assert result.exit_code == 2
+        assert not out.exists()
 
-        cli_runner = CliRunner(env={"NO_COLOR": "1"})
 
-        # Patch all network calls to return empty/minimal data
-        with (
-            patch(
-                "uk_data.adapters.ons.get_json",
-                side_effect=Exception("no network"),
-            ),
-            patch(
-                "uk_data.adapters.ons.retry",
-                side_effect=lambda fn, *args, **kw: fn(*args, **kw),
-            ),
-            patch(
-                "uk_data.adapters.boe.get_text",
-                side_effect=Exception("no network"),
-            ),
-            patch(
-                "uk_data.adapters.boe._fetch_bank_rate",
-                return_value=[],
-            ),
-            patch(
-                "uk_data.adapters.companies_house._stream_to_tempfile",
-                side_effect=Exception("no network"),
-            ),
-        ):
-            result = cli_runner.invoke(
-                app,
-                ["fetch-data", "--output", str(tmp_path / "out")],
-            )
-
-        assert result.exit_code == 0, result.stdout
-        out_dir = tmp_path / "out"
-        assert out_dir.is_dir()
+@pytest.mark.usefixtures("_offline")
+def test_calibrate_command_writes_loadable_config(tmp_path: Any) -> None:
+    path = tmp_path / "new" / "calibrated.yml"
+    result = CliRunner().invoke(abm_app, ["calibrate", "--output", str(path)])
+    assert result.exit_code == 0, result.output
+    assert load_config(path) == calibrate_model()

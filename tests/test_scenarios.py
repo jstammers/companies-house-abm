@@ -6,9 +6,8 @@ from unittest.mock import patch
 
 import pytest
 
-from companies_house_abm.abm.scenarios import (
-    HistoricalScenario,
-    RegulatoryEvent,
+from companies_house_abm.abm.scenarios import HistoricalScenario, RegulatoryEvent
+from companies_house_abm.calibration.scenarios import (
     _compute_growth_rates,
     _series_to_values,
     build_uk_2013_2024,
@@ -65,6 +64,27 @@ class TestHistoricalScenario:
         )
         labels = scenario.quarter_labels
         assert labels == ["2022Q3", "2022Q4", "2023Q1", "2023Q2"]
+
+    @pytest.mark.parametrize(
+        ("start", "expected"),
+        [
+            # Labels are not limited to the years that uk_data covers
+            ("2024Q4", ["2024Q4", "2025Q1"]),
+            ("1999Q4", ["1999Q4", "2000Q1"]),
+            ("baseline", ["P0", "P1"]),
+        ],
+    )
+    def test_quarter_labels_for_any_start(self, start, expected):
+        scenario = HistoricalScenario(
+            name="test",
+            start_quarter=start,
+            n_periods=2,
+            initial_average_price=1.0,
+            bank_rate_path=[0.0, 0.0],
+            mortgage_rate_path=[0.0, 0.0],
+            income_growth_path=[0.0, 0.0],
+        )
+        assert scenario.quarter_labels == expected
 
 
 class TestBuildUk2013_2024:

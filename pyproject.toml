@@ -17,12 +17,17 @@ constraint-dependencies = [
 members = ["packages/*"]
 exclude = ["packages/rust-abm"]
 
+[tool.uv.sources]
+companies-house = { workspace = true }
+
 # =============================================================================
 # Dependency groups (dev / docs tooling — installed workspace-wide)
 # =============================================================================
 
 [dependency-groups]
 dev = [
+    # The tests cover the optional xbrl and analysis features
+    "companies-house[xbrl,analysis]",
     "pytest>=9.0.0",
     "pytest-cov>=7.0.0",
     "ruff>=0.17.8",

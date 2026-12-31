@@ -22,11 +22,11 @@ tree.
 
 3. **`companies_house_abm`** (`packages/companies-house-abm/`) — Agent-Based
    Model of the UK economy calibrated from Companies House data. Depends on
-   `companies-house[xbrl,analysis]` and `uk-data`. Contains the ABM
+   `uk-data`, which only the `calibration/` layer imports. Contains the ABM
    agents/markets/simulation, a `calibration/` layer (data→`ModelConfig`, firm
    profiling, input-output, parameter sweeps), a `reporting/` layer (simulation
    evaluation), and a FastAPI economy simulator webapp. Raw data retrieval lives
-   in `uk-data`, not here.
+   in `uk-data`, not here; `tests/test_layering.py` enforces this.
 
 4. **`companies-house-abm-rust`** (`packages/rust-abm/`) — Optional Rust
    extension built with maturin. Outputs `companies_house_abm._rust_abm`. Not a
@@ -63,9 +63,9 @@ packages/
 │   └── src/uk_data/
 │       ├── client.py                 # UKDataClient: source registry front door
 │       ├── registry.py               # Adapter registry
-│       ├── cli.py                    # Typer CLI: sources, get-series, entities, events
+│       ├── cli.py                    # Typer CLI: fetch-data, sources, get-series, entities, events
 │       ├── adapters/                 # Source-specific fetchers (CH, ONS, BoE, HMRC, LR, EPC, historical)
-│       ├── workflows/                # High-level fetch_* helpers (boe, ons)
+│       ├── workflows/                # High-level fetch_* helpers (boe, ons, historical, snapshot)
 │       ├── transformers/             # Raw → TimeSeries/Entity/Event transformers
 │       ├── models/                   # Typed records: TimeSeries, Entity, Event
 │       ├── storage/                  # RawStore + CanonicalStore (parquet/DuckDB)
@@ -79,12 +79,12 @@ packages/
 │   ├── pyproject.toml                # Package config (hatchling)
 │   └── src/companies_house_abm/
 │       ├── __init__.py               # Package version
-│       ├── cli.py                    # ABM CLI: ingest, fetch-data, profile-firms, serve, check-company
+│       ├── cli.py                    # ABM CLI: calibrate, profile-firms, run/evaluate simulations, serve
 │       ├── calibration/             # Data → ModelConfig (retrieval lives in uk-data)
 │       │   ├── from_data.py          # Translate fetched ONS/BoE/HMRC data into ModelConfig
 │       │   ├── firm_profiles.py      # Firm data profiling and distribution fitting
-│       │   ├── input_output.py       # ONS input-output table → sector production relations
-│       │   ├── historical.py         # HistoricalAdapter: orchestrates uk_data quarterly fetchers
+│       │   ├── input_output.py       # Published ONS input-output table (static)
+│       │   ├── scenarios.py          # Build historical scenarios from uk_data series
 │       │   └── sweep.py              # Parameter sweeps + sensitivity analysis
 │       ├── reporting/                # Simulation evaluation vs calibration targets
 │       │   └── evaluation.py         # evaluate_simulation, evaluate_historical, reports
@@ -126,11 +126,12 @@ Each package uses `hatchling` as its build backend and declares
 
 ```toml
 [tool.uv.sources]
-companies-house = { workspace = true }
+uk-data = { workspace = true }
 ```
 
-so `companies-house[xbrl,analysis]` resolves to the local workspace member
-rather than PyPI.
+so `uk-data` resolves to the local workspace member rather than PyPI. The root
+declares `companies-house` the same way, because the dev group installs
+`companies-house[xbrl,analysis]` for the tests.
 
 ## Dual Schema (`schema.py`)
 
@@ -220,7 +221,7 @@ HTTP client dependency is required.
 
 ### companies_house_abm (ABM package)
 
-Depends on `companies-house[xbrl,analysis]` and `uk-data`, plus: mesa, networkx,
+Depends on `uk-data` (used by `calibration/` only), plus: mesa, networkx,
 numpy, scipy, matplotlib, pyyaml, marimo, fastapi, uvicorn, pydantic.
 
 ### Dev

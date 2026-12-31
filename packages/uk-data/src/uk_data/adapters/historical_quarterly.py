@@ -1,5 +1,3 @@
-# HistoricalAdapter has been relocated to companies_house_abm.calibration.historical
-
 """Historical quarterly time-series data fetchers for UK housing simulation.
 
 Provides quarterly-aligned data from 2013Q1 to 2024Q4 for driving a

@@ -26,7 +26,8 @@ from companies_house_abm.abm.config import (
     SimulationConfig,
 )
 from companies_house_abm.abm.historical_simulation import HistoricalSimulation
-from companies_house_abm.abm.scenarios import HistoricalScenario, build_uk_2013_2024
+from companies_house_abm.abm.scenarios import HistoricalScenario
+from companies_house_abm.calibration.scenarios import build_uk_2013_2024
 
 NOTEBOOKS_DIR = Path(__file__).parent.parent / "notebooks"
 

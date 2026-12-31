@@ -23,6 +23,21 @@ unemployment.by_seed  # every run: one row per seed
 
 `partial` fills in everything but the seed.
 
+## In the browser
+
+```bash
+uv run marimo run notebooks/simulator.py
+```
+
+The simulator does all of this without code. Pick the toy UK economy, the whole economy or
+the model with one firm per sector. Then choose policies with their first and last quarter,
+or other settings. It shows what they change, with margins, in charts and by year.
+
+It asks each model for its rules and settings, so a new setting appears by itself. A new
+rule needs a line in the notebook, to say how one number describes it. The crash model and
+Farmer's models have [guides](financial-market-crash.md) and
+[scripts](farmer-models.md) of their own.
+
 ## Measure a policy
 
 ```python
@@ -36,6 +51,7 @@ effect = policy_effect(usual, seeds=range(50), income_tax=rise)
 second_year = effect.percent("gdp_real").over(4, 8)
 print(f"{second_year.mean:.2f}% ± {2 * second_year.error:.2f}")
 effect.points("unemployment")  # for rates and shares: percentage points
+effect.difference("failures")  # in the unit of the result itself
 ```
 
 Each seed runs twice, with and without the changes in the timeline. Both runs meet the same

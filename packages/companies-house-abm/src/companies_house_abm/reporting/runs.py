@@ -96,8 +96,11 @@ class Comparison:
 
     def points(self, name: str) -> Estimate:
         """Return the change in percentage points, for a rate or a share."""
-        usual, changed = self.usual.results[name], self.changed.results[name]
-        return Estimate(100 * (changed - usual))
+        return Estimate(100 * self.difference(name).by_seed)
+
+    def difference(self, name: str) -> Estimate:
+        """Return the change in the unit of the result itself, such as a count."""
+        return Estimate(self.changed.results[name] - self.usual.results[name])
 
 
 def _run_one(run: Run, seed: int) -> dict[str, np.ndarray]:

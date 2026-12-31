@@ -16,7 +16,7 @@ Or using uv (recommended):
 uv add companies_house_abm
 ```
 
-To install with ABM and web application support:
+To work on the repository itself:
 
 ```bash
 uv sync --all-groups
@@ -86,8 +86,8 @@ companies_house_abm profile-firms --format json -o data/params.json
 Marimo notebooks are available in `notebooks/` for interactive exploration:
 
 ```bash
-# Firm data analysis (profiling, distributions, parameter export)
-marimo edit notebooks/firm_data_analysis.py
+# Change a policy or a setting, and see what it does to the economy
+marimo run notebooks/simulator.py
 
 # Individual agent explorers
 marimo edit notebooks/firm_agent.py
@@ -98,21 +98,8 @@ marimo edit notebooks/ecosystem.py
 marimo edit notebooks/regional_investment.py
 ```
 
-#### Launch the deprecated FastAPI web application
-
-```bash
-# Start the economy simulator at http://127.0.0.1:8000
-companies_house_abm serve
-
-# Custom host and port
-companies_house_abm serve --host 0.0.0.0 --port 8080
-
-# Enable auto-reload for development
-companies_house_abm serve --reload
-```
-
-`companies_house_abm serve` remains available as a legacy interface, but it is
-deprecated while the simulator transitions toward Mesa-native tooling.
+`marimo run` opens a notebook as an app, and `marimo edit` shows its code as well. [Run a
+Model Many Times](running-models.md#in-the-browser) says more about the simulator.
 
 ### ABM Usage
 

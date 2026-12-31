@@ -1,6 +1,5 @@
 """Command-line interface for companies_house_abm."""
 
-import warnings
 from pathlib import Path
 from typing import Annotated
 
@@ -479,41 +478,6 @@ def run_sector_model(
         typer.echo(f"\n  Evaluation report -> {report_path}")
 
     typer.echo("Done.")
-
-
-@app.command()
-def serve(
-    host: str = typer.Option(
-        "127.0.0.1", "--host", "-H", help="Host to bind the server to."
-    ),
-    port: int = typer.Option(8000, "--port", "-p", help="Port to bind the server to."),
-    reload: bool = typer.Option(
-        False, "--reload", help="Enable auto-reload for development."
-    ),
-) -> None:
-    """Launch the deprecated FastAPI economy simulator web application."""
-    message = (
-        "The FastAPI `serve` command is deprecated and will be removed in a future "
-        "release as the project moves toward Mesa-native simulation tooling."
-    )
-    warnings.warn(message, DeprecationWarning, stacklevel=2)
-    typer.echo(f"Deprecation warning: {message}")
-    try:
-        import uvicorn
-    except ImportError:
-        typer.echo(
-            "uvicorn is not installed. Install the ABM extras:\n  uv sync --all-groups",
-            err=True,
-        )
-        raise typer.Exit(code=1) from None
-
-    typer.echo(f"Starting economy simulator at http://{host}:{port}")
-    uvicorn.run(
-        "companies_house_abm.webapp.app:app",
-        host=host,
-        port=port,
-        reload=reload,
-    )
 
 
 # ---------------------------------------------------------------------------

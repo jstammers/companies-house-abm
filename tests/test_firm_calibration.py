@@ -28,7 +28,6 @@ from companies_house_abm.calibration.firms import (
     measure_firms,
 )
 from companies_house_abm.cli import app
-from companies_house_abm.webapp.app import _config_to_params, _params_to_config
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -181,8 +180,3 @@ class TestFirmsInTheModel:
             assert firm.sector == "health"
             assert firm.employees == pytest.approx(100, abs=40)
             assert firm.cash == pytest.approx(100 * firm.employees)
-
-    def test_web_app_uses_measured_firms(self) -> None:
-        config = load_config()
-        params = _config_to_params(config)
-        assert _params_to_config(params).firms.profiles == config.firms.profiles

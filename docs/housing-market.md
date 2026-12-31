@@ -201,23 +201,12 @@ for max_ltv in [0.75, 0.85, 0.95]:
 
 To change a rule part of the way through a run, see [Policies](policies.md).
 
-### Web Application
+### In the browser
 
-The deprecated FastAPI economy simulator webapp includes housing parameters:
-
-```bash
-uv run companies-house-abm serve
-# Open http://localhost:8000
-```
-
-This UI remains available as a legacy interface, but it is deprecated while the
-project transitions toward Mesa-native tooling.
-
-Housing-specific parameters in the UI:
-
-- **Max LTV** — Maximum loan-to-value ratio (0.50–1.00)
-- **Max DTI** — Maximum debt-to-income multiple (2.0–7.0)
-- **Search intensity** — Properties visited per buyer per period (1–50)
+`uv run marimo run notebooks/simulator.py` runs the whole economy, with its housing market,
+in the browser. Lending limits, stamp duty and the interest rate are among the policies, and
+the settings above among the settings. See
+[Run a Model Many Times](running-models.md#in-the-browser).
 
 ### What Moves House Prices
 

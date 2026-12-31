@@ -20,8 +20,7 @@ Submodules:
   sensitivity analysis over the model.
 
 Raw data retrieval lives in :mod:`uk_data`, not here. This is the only layer
-that connects the two: the model, reporting and web app never import a data
-source.
+that connects the two: the model and reporting never import a data source.
 """
 
 from __future__ import annotations

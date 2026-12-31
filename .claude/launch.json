@@ -2,9 +2,9 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "Economy Simulator (FastAPI)",
+      "name": "Economy Simulator",
       "runtimeExecutable": "uv",
-      "runtimeArgs": ["run", "uvicorn", "companies_house_abm.webapp.app:app", "--reload", "--host", "127.0.0.1", "--port", "8000"],
+      "runtimeArgs": ["run", "marimo", "run", "notebooks/simulator.py", "--headless", "--host", "127.0.0.1", "--port", "8000"],
       "port": 8000
     },
     {

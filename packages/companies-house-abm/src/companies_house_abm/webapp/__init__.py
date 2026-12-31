@@ -1,1 +1,0 @@
-"""Economy simulator web application."""

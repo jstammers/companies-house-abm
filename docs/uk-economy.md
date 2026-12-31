@@ -179,8 +179,8 @@ interest rates on output is about right, but on inflation it is too weak.
 
 ## Why not the earlier model?
 
-`abm/model.py`, which `run-simulation`, the web app and the housing market use, no longer
-collapses, but **do not use it for policy questions**. Average of 20 runs of 80 quarters:
+`abm/model.py`, which `run-simulation` and the housing market use, no longer collapses, but
+**do not use it for policy questions**. Average of 20 runs of 80 quarters:
 
 | After 80 quarters | Before the fixes | Now |
 |---|---:|---:|

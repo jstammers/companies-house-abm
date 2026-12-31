@@ -24,6 +24,7 @@ from companies_house.schema import COMPANIES_HOUSE_SCHEMA, DEDUP_COLUMNS
 from companies_house.storage import (
     add_accounts,
     default_accounts_path,
+    merge_parts,
     query_accounts,
 )
 from uk_data.api.client import CompaniesHouseClient
@@ -324,6 +325,25 @@ class TestStorage:
         assert add_accounts(_make_df([_make_row(debtors=Decimal(7))]), path) == 2
         debtors = dict(pl.read_parquet(path).select("company_id", "debtors").rows())
         assert debtors == {"00000001": Decimal(7), "2": Decimal(500)}
+
+    def test_sorted_by_company_with_the_last_row_kept(self, tmp_path: Path):
+        folder = tmp_path / "it's here"
+        folder.mkdir()
+        parts = [folder / "z.parquet", folder / "a.parquet"]
+        companies = [("3", 5), ("1", 5), ("3", 6)], [("2", 5), ("1", 7)]
+        for part, rows in zip(parts, companies, strict=True):
+            _make_df(
+                [_make_row(company_id=c, debtors=Decimal(d)) for c, d in rows]
+            ).write_parquet(part)
+        assert merge_parts(parts, folder / "all.parquet") == 3
+        merged = pl.read_parquet(folder / "all.parquet")
+        assert merged.schema == pl.Schema(COMPANIES_HOUSE_SCHEMA)
+        assert merged.select("company_id", "debtors").rows() == [
+            ("1", Decimal(7)),
+            ("2", Decimal(5)),
+            ("3", Decimal(6)),
+        ]
+        assert len(list(folder.iterdir())) == 3  # nothing temporary left behind
 
     def test_query(self, tmp_path: Path):
         path = tmp_path / "accounts.parquet"

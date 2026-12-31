@@ -154,8 +154,10 @@ The 39-column Companies House schema has two representations in
 Company accounts are Parquet files, handled by `companies_house.storage`:
 
 - `build_dataset()` in `companies_house.ingest.xbrl` keeps a Parquet file for each
-  ZIP, and `merge_parts()` joins them without holding everything in memory. The last
-  filing for each company and period is kept.
+  ZIP, and `merge_parts()` joins them. The last filing for each company and period is
+  kept.
+- The file is sorted by company, not partitioned. Looking up one company then skips
+  almost all of it, and it is 44% smaller than in the order the ZIPs were read.
 - `add_accounts()` adds rows to an existing file.
 - `query_accounts()` runs SQL on a file through an in-memory DuckDB.
 

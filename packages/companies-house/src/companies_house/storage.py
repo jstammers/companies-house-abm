@@ -12,7 +12,6 @@ from typing import TYPE_CHECKING
 
 import duckdb
 import polars as pl
-import pyarrow.parquet as pq
 
 from companies_house.schema import COMPANIES_HOUSE_SCHEMA, DEDUP_COLUMNS
 
@@ -52,37 +51,36 @@ def write_whole(frame: pl.DataFrame, path: Path) -> None:
 def merge_parts(parts: Sequence[Path], output_path: Path) -> int:
     """Join Parquet files, keeping the last row for each company and period.
 
-    Only the columns that identify a row are held in memory together, so the
-    result can be larger than memory.
+    The result is sorted by company. A search for one company can then skip almost
+    all of the file, and similar values next to each other take up less space.
     """
     if not parts:
         write_whole(pl.DataFrame(schema=COMPANIES_HOUSE_SCHEMA), output_path)
         return 0
-    keys = [
-        pl.scan_parquet(part)
-        .select(DEDUP_COLUMNS)
-        .with_columns(part=pl.lit(number, dtype=pl.UInt32))
-        .with_row_index("row")
-        for number, part in enumerate(parts)
-    ]
-    kept = (
-        pl.concat(keys)
-        .collect()
-        .unique(subset=DEDUP_COLUMNS, keep="last", maintain_order=True)
-        .select("part", "row")
-        .partition_by("part", as_dict=True, include_key=False)
-    )
-    schema = pl.DataFrame(schema=COMPANIES_HOUSE_SCHEMA).to_arrow().schema
+    columns = ", ".join(COMPANIES_HOUSE_SCHEMA)
+    keys = ", ".join(DEDUP_COLUMNS)
     partial = output_path.with_suffix(".partial")
-    total = 0
-    with pq.ParquetWriter(partial, schema, compression="zstd") as writer:
-        for number, part in enumerate(parts):
-            if (number,) not in kept:
-                continue
-            frame = pl.read_parquet(part)[kept[number,]["row"]]
-            writer.write_table(frame.to_arrow().cast(schema))
-            total += len(frame)
+    # DuckDB sorts on disk, in this folder, if the rows do not fit in memory.
+    with (
+        TemporaryDirectory(dir=output_path.parent) as folder,
+        duckdb.connect(config={"temp_directory": folder}) as connection,
+    ):
+        written = connection.execute(
+            f"""
+            COPY (
+                SELECT {columns}
+                FROM read_parquet($parts, filename = true, file_row_number = true)
+                QUALIFY row_number() OVER (
+                    PARTITION BY {keys}
+                    ORDER BY list_position($parts, filename) DESC, file_row_number DESC
+                ) = 1
+                ORDER BY {keys}
+            ) TO '{str(partial).replace("'", "''")}' (FORMAT parquet, COMPRESSION zstd)
+            """,
+            {"parts": [str(part) for part in parts]},
+        ).fetchone()
     partial.replace(output_path)
+    total = written[0] if written else 0
     logger.info("Wrote %d rows to %s", total, output_path)
     return total
 

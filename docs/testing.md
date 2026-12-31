@@ -18,7 +18,6 @@
 - XBRL ingest tests read real ZIPs of small filings. Only the download is mocked,
   by patching `accounts_files` and `download_accounts_file` in
   `companies_house.ingest.xbrl`.
-- DuckDB tests use `:memory:` databases.
 - Coverage sources: `companies_house` and `companies_house_abm`.
 
 ## Layout

@@ -828,6 +828,17 @@ class TestParseBulkZip:
 
 
 class TestFetchSicCodes:
+    @pytest.fixture(autouse=True)
+    def _listing(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        page = """
+            <a href="BasicCompanyDataAsOneFile-2026-12-31.zip">One file</a>
+            <a href="BasicCompanyDataAsOneFile-2026-11-30.zip">Older</a>
+            <a href="BasicCompanyData-2026-12-31-part1_7.zip">In parts</a>
+        """
+        monkeypatch.setattr(
+            "uk_data.adapters.companies_house.get_text", lambda *_a, **_k: page
+        )
+
     def test_returns_dataframe_on_success(self, tmp_path: Any) -> None:
         rows = [
             {
@@ -881,8 +892,7 @@ class TestFetchSicCodes:
         loaded = pl.read_parquet(out_path)
         assert "sic_code" in loaded.columns
 
-    def test_raises_when_all_urls_fail(self) -> None:
-
+    def test_raises_when_download_fails(self) -> None:
         with (
             patch(
                 "uk_data.adapters.companies_house._stream_to_tempfile",
@@ -892,35 +902,31 @@ class TestFetchSicCodes:
         ):
             fetch_sic_codes()
 
-    def test_falls_back_to_previous_month_url(self, tmp_path: Any) -> None:
+    def test_raises_when_nothing_is_listed(self) -> None:
+        with (
+            patch("uk_data.adapters.companies_house.get_text", return_value=""),
+            pytest.raises(RuntimeError, match="Could not download"),
+        ):
+            fetch_sic_codes()
 
-        rows = [
-            {
-                " CompanyNumber": "11111111",
-                "SICCode.SicText_1": "62020 - Computer programming",
-                "CompanyName": "Fallback Co",
-            }
-        ]
-        fake_zip = _make_fake_bulk_zip(rows)
-        call_count = 0
-
-        def _fake_stream(url: str) -> str:
-            nonlocal call_count
-            call_count += 1
-            if call_count == 1:
-                raise urllib.error.URLError("current month not ready")
-            zip_path = str(tmp_path / "fallback.zip")
-            (tmp_path / "fallback.zip").write_bytes(fake_zip)
-            return zip_path
-
+    def test_uses_newest_listed_file(self, tmp_path: Any) -> None:
+        row = {
+            " CompanyNumber": "11111111",
+            "SICCode.SicText_1": "62020 - Computer programming",
+            "CompanyName": "Test Co",
+        }
+        zip_path = tmp_path / "test.zip"
+        zip_path.write_bytes(_make_fake_bulk_zip([row]))
         with patch(
             "uk_data.adapters.companies_house._stream_to_tempfile",
-            side_effect=_fake_stream,
-        ):
-            df = fetch_sic_codes()
-
-        assert call_count == 2  # tried current month, then fell back
-        assert len(df) == 1
+            return_value=str(zip_path),
+        ) as download:
+            assert len(fetch_sic_codes()) == 1
+        download.assert_called_once_with(
+            "https://download.companieshouse.gov.uk/"
+            "BasicCompanyDataAsOneFile-2026-12-31.zip"
+        )
+        assert not zip_path.exists()
 
 
 # ---------------------------------------------------------------------------

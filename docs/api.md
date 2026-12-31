@@ -41,7 +41,7 @@ Reference docs are in `docs/uk-data-api.md`.
 
 ### Storage
 
-::: companies_house.storage.db
+::: companies_house.storage
     options:
       show_root_heading: true
       show_source: true

@@ -21,6 +21,7 @@ from companies_house.analysis.benchmarks import (
 )
 from companies_house.analysis.forecasting import ForecastResult, forecast_metric
 from companies_house.analysis.formatting import build_report_text
+from companies_house.storage import default_accounts_path
 
 logger = logging.getLogger(__name__)
 
@@ -62,24 +63,6 @@ _BS_COLS = [
 _INSTANT_THRESHOLD_DAYS = 5
 
 # ---------------------------------------------------------------------------
-# Paths
-# ---------------------------------------------------------------------------
-
-
-def _find_default_parquet() -> Path:
-    """Walk up from this file to find data/companies_house_accounts.parquet."""
-    here = Path(__file__).resolve()
-    for parent in here.parents:
-        candidate = parent / "data" / "companies_house_accounts.parquet"
-        if candidate.exists():
-            return candidate
-    return Path("data") / "companies_house_accounts.parquet"
-
-
-_DEFAULT_PARQUET = _find_default_parquet()
-
-
-# ---------------------------------------------------------------------------
 # Data-classes
 # ---------------------------------------------------------------------------
 
@@ -109,14 +92,15 @@ def search_companies(
     *,
     max_results: int = 20,
 ) -> pl.DataFrame:
-    """Return distinct companies whose name contains *name*."""
-    path = Path(parquet_path) if parquet_path else _DEFAULT_PARQUET
+    """Return distinct companies whose name contains *name*, or whose ID it is."""
+    path = Path(parquet_path) if parquet_path else default_accounts_path()
     return (
         pl.scan_parquet(path)
         .filter(
             pl.col("entity_current_legal_name")
             .str.to_lowercase()
-            .str.contains(name.lower())
+            .str.contains(name.lower(), literal=True)
+            | (pl.col("company_id") == name.upper())
         )
         .select(["company_id", "entity_current_legal_name"])
         .unique()
@@ -136,7 +120,7 @@ def load_company_data(
     parquet_path: Path | None = None,
 ) -> pl.DataFrame:
     """Load every row for *company_id* from the parquet."""
-    path = Path(parquet_path) if parquet_path else _DEFAULT_PARQUET
+    path = Path(parquet_path) if parquet_path else default_accounts_path()
     return pl.scan_parquet(path).filter(pl.col("company_id") == company_id).collect()
 
 
@@ -156,14 +140,27 @@ def split_statements(
     return pl_, bs
 
 
+def _latest_figures(rows: pl.DataFrame, *period: str) -> pl.DataFrame:
+    """Return one row per period, with the last reported value of each item.
+
+    Every filing repeats the year before, so most periods appear at least twice.
+    """
+    return (
+        rows.sort("date")
+        .group_by(period)
+        .agg(pl.all().drop_nulls().last())
+        .sort("period_end")
+    )
+
+
 def build_pl_history(pl_df: pl.DataFrame) -> pl.DataFrame:
     """Return a clean annual P&L time-series sorted by period_end."""
     if pl_df.is_empty():
         return pl_df
     cols = ["period_start", "period_end"] + [c for c in _PL_COLS if c in pl_df.columns]
     return (
-        pl_df.select(cols)
-        .sort("period_end")
+        _latest_figures(pl_df, "period_start", "period_end")
+        .select(cols)
         .with_columns(
             pl.col(c).cast(pl.Float64) for c in _PL_COLS if c in pl_df.columns
         )
@@ -174,22 +171,14 @@ def build_bs_history(bs_df: pl.DataFrame) -> pl.DataFrame:
     """Return a clean balance-sheet time-series sorted by period_end."""
     if bs_df.is_empty():
         return bs_df
-    cols = ["period_end"] + [c for c in _BS_COLS if c in bs_df.columns]
-    return (
-        bs_df.select(cols)
-        .sort("period_end")
-        .with_columns(
-            pl.col(c).cast(pl.Float64)
-            for c in _BS_COLS
-            if c in bs_df.columns and c != "average_number_employees_during_period"
-        )
-        .with_columns(
-            pl.col("average_number_employees_during_period").cast(pl.Float64)
-            if "average_number_employees_during_period" in bs_df.columns
-            else pl.lit(None, dtype=pl.Float64).alias(
-                "average_number_employees_during_period"
-            )
-        )
+    # A filing has one employee count, for its own year, repeated on every row.
+    own_year = pl.col("period_end") == pl.col("balance_sheet_date")
+    bs_df = bs_df.with_columns(
+        pl.when(own_year).then("average_number_employees_during_period")
+    )
+    items = [c for c in _BS_COLS if c in bs_df.columns]
+    return _latest_figures(bs_df, "period_end").select(
+        "period_end", pl.col(items).cast(pl.Float64)
     )
 
 
@@ -265,7 +254,7 @@ def analyse_company(
     sic_path: Path | None = None,
 ) -> CompanyReport:
     """Load, analyse, and forecast for a single company."""
-    path = Path(parquet_path) if parquet_path else _DEFAULT_PARQUET
+    path = Path(parquet_path) if parquet_path else default_accounts_path()
     raw = load_company_data(company_id, path)
     pl_df, bs_df = split_statements(raw)
     pl_hist = build_pl_history(pl_df)

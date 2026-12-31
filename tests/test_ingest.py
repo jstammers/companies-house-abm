@@ -1,43 +1,32 @@
-"""Tests for the XBRL ingestion ETL pipeline."""
+"""Tests for building, searching and adding to the accounts file."""
 
 from __future__ import annotations
 
 import datetime
-from contextlib import contextmanager
 from decimal import Decimal
-from typing import TYPE_CHECKING
+from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile
 
+import httpx
 import polars as pl
-from typer.testing import CliRunner
-
-if TYPE_CHECKING:
-    from pathlib import Path
-
-import io
-import io as _io
-import zipfile
-from unittest.mock import MagicMock
-
 import pytest
+from typer.testing import CliRunner
 
 from companies_house.cli import app
 from companies_house.ingest.xbrl import (
-    _TailBuffer,
     build_dataset,
-    check_company_in_zip,
-    deduplicate,
-    fetch_zip_index,
+    download_daily_files,
     find_archives,
-    get_ingested_zip_basenames,
-    infer_start_date,
-    ingest_from_archive_dir,
-    ingest_from_stream,
-    ingest_from_zips,
-    merge_and_write,
+    iter_archives,
 )
 from companies_house.schema import COMPANIES_HOUSE_SCHEMA, DEDUP_COLUMNS
+from companies_house.storage import (
+    add_accounts,
+    default_accounts_path,
+    query_accounts,
+)
+from uk_data.api.client import CompaniesHouseClient
 
 # NO_COLOR=1 prevents ANSI colour codes. FORCE_COLOR=None *deletes* the key
 # from os.environ during each test invocation (Click CliRunner treats a None
@@ -131,24 +120,10 @@ def _write_zip(path: Path, *companies: str, **filings: str) -> Path:
     return path
 
 
-@contextmanager
-def _mock_official_files(tmp_path: Path, *days: str):
-    """Pretend that Companies House offers a daily file for each of *days*."""
-    downloaded: list[str] = []
-
-    def download(url: str) -> Path:
-        downloaded.append(url)
-        return _write_zip(tmp_path / f"download{len(downloaded)}.zip", "00000001")
-
-    files = [
-        (datetime.date.fromisoformat(day), f"https://ch.test/Accounts_Bulk_Data-{day}")
-        for day in days
-    ]
-    with (
-        patch("companies_house.ingest.xbrl.accounts_files", return_value=files),
-        patch("companies_house.ingest.xbrl.download_accounts_file", download),
-    ):
-        yield downloaded
+def _read(*zip_paths: Path, workers: int = 1) -> pl.DataFrame:
+    """Read archives into one table."""
+    frames = [frame for _, frame in iter_archives(zip_paths, workers=workers)]
+    return pl.concat([pl.DataFrame(schema=COMPANIES_HOUSE_SCHEMA), *frames])
 
 
 # ---------------------------------------------------------------------------
@@ -167,73 +142,6 @@ class TestSchema:
     def test_dedup_columns_exist_in_schema(self):
         for col in DEDUP_COLUMNS:
             assert col in COMPANIES_HOUSE_SCHEMA
-
-
-# ---------------------------------------------------------------------------
-# TestDeduplicate
-# ---------------------------------------------------------------------------
-
-
-class TestDeduplicate:
-    def test_exact_duplicates_removed(self):
-        row = _make_row()
-        df = _make_df([row, row])
-        result = deduplicate(df)
-        assert len(result) == 1
-
-    def test_keep_last_on_key_collision(self):
-        row_old = _make_row(entity_current_legal_name="Old Name")
-        row_new = _make_row(entity_current_legal_name="New Name")
-        df = _make_df([row_old, row_new])
-        result = deduplicate(df)
-        assert len(result) == 1
-        assert result["entity_current_legal_name"][0] == "New Name"
-
-    def test_unique_rows_preserved(self):
-        row_a = _make_row(company_id="A")
-        row_b = _make_row(company_id="B")
-        df = _make_df([row_a, row_b])
-        result = deduplicate(df)
-        assert len(result) == 2
-
-    def test_empty_dataframe(self):
-        df = pl.DataFrame(schema=COMPANIES_HOUSE_SCHEMA)
-        result = deduplicate(df)
-        assert len(result) == 0
-        assert result.schema == df.schema
-
-
-# ---------------------------------------------------------------------------
-# TestInferStartDate
-# ---------------------------------------------------------------------------
-
-
-class TestInferStartDate:
-    def test_max_date_from_parquet(self, tmp_path: Path):
-        dates = [datetime.date(2024, 1, 1), datetime.date(2024, 6, 15)]
-        rows = [_make_row(date=d) for d in dates]
-        df = _make_df(rows)
-        path = tmp_path / "data.parquet"
-        df.write_parquet(path)
-        assert infer_start_date(path) == datetime.date(2024, 6, 15)
-
-    def test_prefers_publication_date(self, tmp_path: Path):
-        names = [
-            "/archive/Accounts_Monthly_Data-November2023.zip",
-            "https://ch.test/Accounts_Bulk_Data-2023-12-05.zip",
-        ]
-        path = tmp_path / "data.parquet"
-        _make_df([_make_row(zip_url=name) for name in names]).write_parquet(path)
-        assert infer_start_date(path) == datetime.date(2023, 12, 5)
-
-    def test_missing_file_returns_none(self, tmp_path: Path):
-        assert infer_start_date(tmp_path / "nonexistent.parquet") is None
-
-    def test_empty_parquet_returns_none(self, tmp_path: Path):
-        df = pl.DataFrame(schema=COMPANIES_HOUSE_SCHEMA)
-        path = tmp_path / "empty.parquet"
-        df.write_parquet(path)
-        assert infer_start_date(path) is None
 
 
 # ---------------------------------------------------------------------------
@@ -259,14 +167,14 @@ class TestFindArchives:
 
 
 # ---------------------------------------------------------------------------
-# TestIngestFromZips
+# TestIterArchives
 # ---------------------------------------------------------------------------
 
 
-class TestIngestFromZips:
+class TestIterArchives:
     def test_processes_zip_files(self, tmp_path: Path):
         zip_path = _write_zip(tmp_path / "test.zip", "A", "B")
-        result = ingest_from_zips([zip_path])
+        result = _read(zip_path)
         assert result["company_id"].to_list() == ["A", "B"]
         assert result["shareholder_funds"].to_list() == [100, 100]
         assert set(result["zip_url"]) == {str(zip_path)}
@@ -276,21 +184,21 @@ class TestIngestFromZips:
         bad = tmp_path / "bad.zip"
         bad.write_bytes(b"not a zip")
         good = _write_zip(tmp_path / "good.zip", "A")
-        assert len(ingest_from_zips([bad, good])) == 1
-        assert ingest_from_zips([bad]).schema == COMPANIES_HOUSE_SCHEMA
+        assert len(_read(bad, good)) == 1
+        assert _read(bad).schema == COMPANIES_HOUSE_SCHEMA
 
     def test_damaged_member_skipped(self, tmp_path: Path):
         zip_path = _write_zip(tmp_path / "test.zip", "A", "B")
         content = zip_path.read_bytes()
         zip_path.write_bytes(content.replace(b">100<", b">999<", 1))
-        assert ingest_from_zips([zip_path])["company_id"].to_list() == ["B"]
+        assert _read(zip_path)["company_id"].to_list() == ["B"]
 
     def test_other_files_ignored(self, tmp_path: Path):
         zip_path = _write_zip(tmp_path / "test.zip", "A", readme="hello")
-        assert len(ingest_from_zips([zip_path])) == 1
+        assert len(_read(zip_path)) == 1
 
     def test_empty_list_returns_empty_df(self):
-        result = ingest_from_zips([])
+        result = _read()
         assert len(result) == 0
         assert result.schema == COMPANIES_HOUSE_SCHEMA
 
@@ -300,8 +208,8 @@ class TestIngestFromZips:
             for n in range(3)
         ]
         with patch("companies_house.ingest.xbrl._BATCH_SIZE", 10):
-            several = ingest_from_zips(paths, workers=2)
-        assert several.equals(ingest_from_zips(paths, workers=1))
+            several = _read(*paths, workers=2)
+        assert several.equals(_read(*paths, workers=1))
         assert len(several) == 75
 
 
@@ -356,392 +264,164 @@ class TestBuildDataset:
     def test_command(self, tmp_path: Path):
         _write_zip(tmp_path / "1.zip", "A")
         output = tmp_path / "out.parquet"
-        result = runner.invoke(app, ["build-dataset", str(tmp_path), "-o", str(output)])
+        result = runner.invoke(app, ["build", str(tmp_path), "-o", str(output)])
         assert result.exit_code == 0, result.output
         assert "Done. 1 rows" in result.stdout
 
     def test_command_without_archives(self, tmp_path: Path):
         output = str(tmp_path / "out.parquet")
         for directory in (tmp_path, tmp_path / "missing"):
-            result = runner.invoke(app, ["build-dataset", str(directory), "-o", output])
-            assert result.exit_code == 1
+            result = runner.invoke(app, ["build", str(directory), "-o", output])
+            assert result.exit_code != 0
 
-
-# ---------------------------------------------------------------------------
-# TestIngestFromStream
-# ---------------------------------------------------------------------------
-
-
-class TestIngestFromStream:
-    def test_reads_every_file(self, tmp_path: Path):
-        with _mock_official_files(tmp_path, "2026-12-29", "2026-12-30") as downloaded:
-            result = ingest_from_stream()
-        assert result["zip_url"].to_list() == downloaded
-        assert len(downloaded) == 2
-
-    def test_only_after_start_date(self, tmp_path: Path):
-        with _mock_official_files(tmp_path, "2026-12-29", "2026-12-30") as downloaded:
-            ingest_from_stream(start_date=datetime.date(2026, 12, 29))
-        assert [url[-10:] for url in downloaded] == ["2026-12-30"]
-
-    def test_downloads_removed(self, tmp_path: Path):
-        with _mock_official_files(tmp_path, "2026-12-30"):
-            ingest_from_stream()
-        assert list(tmp_path.iterdir()) == []
-
-
-# ---------------------------------------------------------------------------
-# TestMergeAndWrite
-# ---------------------------------------------------------------------------
-
-
-class TestMergeAndWrite:
-    def test_new_data_only(self, tmp_path: Path):
-        output = tmp_path / "out.parquet"
-        df = _make_df([_make_row(company_id="A")])
-        result = merge_and_write(df, output)
-        assert len(result) == 1
-        assert output.exists()
-
-    def test_merge_with_existing_dedup(self, tmp_path: Path):
-        existing_path = tmp_path / "existing.parquet"
-        output = tmp_path / "out.parquet"
-        # Same row in both - should be deduped
-        row = _make_row(company_id="A")
-        _make_df([row]).write_parquet(existing_path)
-        result = merge_and_write(_make_df([row]), output, existing_path=existing_path)
-        assert len(result) == 1
-
-    def test_merge_with_new_rows(self, tmp_path: Path):
-        existing_path = tmp_path / "existing.parquet"
-        output = tmp_path / "out.parquet"
-        _make_df([_make_row(company_id="A")]).write_parquet(existing_path)
-        result = merge_and_write(
-            _make_df([_make_row(company_id="B")]),
-            output,
-            existing_path=existing_path,
-        )
-        assert len(result) == 2
-
-
-# ---------------------------------------------------------------------------
-# TestCLIIngest
-# ---------------------------------------------------------------------------
-
-
-class TestCLIIngest:
-    def test_zip_mode(self, tmp_path: Path):
-        _write_zip(tmp_path / "data.zip", "A")
-        output = tmp_path / "out.parquet"
-
-        result = runner.invoke(
-            app,
-            ["ingest", "-z", str(tmp_path), "-o", str(output)],
-        )
-        assert result.exit_code == 0, result.stdout
-        assert "Done" in result.stdout
-
-    def test_stream_mode(self, tmp_path: Path):
-        output = tmp_path / "out.parquet"
-        with _mock_official_files(tmp_path, "2026-12-30"):
+    def test_command_downloads_first(self, tmp_path: Path):
+        folder, output = tmp_path / "daily", tmp_path / "out.parquet"
+        with _official_files(tmp_path, "2026-12-30"):
             result = runner.invoke(
-                app,
-                ["ingest", "-o", str(output)],
+                app, ["build", "--download", str(folder), "-o", str(output)]
             )
-        assert result.exit_code == 0, result.stdout
-        assert "Done" in result.stdout
+        assert result.exit_code == 0, result.output
+        assert pl.read_parquet(output)["company_id"].to_list() == ["00000001"]
 
-    def test_invalid_dir(self, tmp_path: Path):
-        result = runner.invoke(
-            app,
-            ["ingest", "-z", str(tmp_path / "nonexistent")],
-        )
-        assert result.exit_code != 0
 
-    def test_explicit_start_date(self, tmp_path: Path):
+# ---------------------------------------------------------------------------
+# TestDownloadDailyFiles
+# ---------------------------------------------------------------------------
+
+
+def _official_files(tmp_path: Path, *days: str):
+    """Pretend that Companies House offers a daily file for each of *days*."""
+    base = "https://ch.test/Accounts_Bulk_Data-"
+    files = [(datetime.date.fromisoformat(day), f"{base}{day}.zip") for day in days]
+    return patch.multiple(
+        "companies_house.ingest.xbrl",
+        accounts_files=lambda: files,
+        download_accounts_file=lambda _: _write_zip(tmp_path / "tmp.zip", "00000001"),
+    )
+
+
+class TestDownloadDailyFiles:
+    def test_only_new_files(self, tmp_path: Path):
+        folder = tmp_path / "daily"
+        with _official_files(tmp_path, "2026-12-29"):
+            download_daily_files(folder)
+        with _official_files(tmp_path, "2026-12-29", "2026-12-30"):
+            new = download_daily_files(folder)
+        assert [path.name for path in new] == ["Accounts_Bulk_Data-2026-12-30.zip"]
+        assert len(list(folder.iterdir())) == 2
+        assert not (tmp_path / "tmp.zip").exists()
+
+
+# ---------------------------------------------------------------------------
+# TestStorage
+# ---------------------------------------------------------------------------
+
+
+class TestStorage:
+    def test_add_replaces_same_period(self, tmp_path: Path):
+        path = tmp_path / "accounts.parquet"
+        assert add_accounts(_make_df([_make_row(), _make_row(company_id="2")]), path)
+        assert add_accounts(_make_df([_make_row(debtors=Decimal(7))]), path) == 2
+        debtors = dict(pl.read_parquet(path).select("company_id", "debtors").rows())
+        assert debtors == {"00000001": Decimal(7), "2": Decimal(500)}
+
+    def test_query(self, tmp_path: Path):
+        path = tmp_path / "accounts.parquet"
+        add_accounts(_make_df([_make_row()]), path)
+        result = query_accounts("SELECT company_id FROM accounts", path)
+        assert result is not None
+        assert result.fetchall() == [("00000001",)]
+
+    def test_query_command(self, tmp_path: Path):
+        path = tmp_path / "accounts.parquet"
+        add_accounts(_make_df([_make_row()]), path)
+        sql = "SELECT entity_current_legal_name FROM accounts"
+        result = runner.invoke(app, ["query", sql, "-p", str(path)])
+        assert result.exit_code == 0, result.output
+        assert "Test Co" in result.stdout
+
+    def test_default_path_found_from_subfolder(self, tmp_path: Path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        assert default_accounts_path() == Path("data/companies_house_accounts.parquet")
+        expected = tmp_path / "data" / "companies_house_accounts.parquet"
+        (tmp_path / "data" / "deeper").mkdir(parents=True)
+        expected.touch()
+        monkeypatch.chdir(tmp_path / "data" / "deeper")
+        assert default_accounts_path().samefile(expected)
+
+
+# ---------------------------------------------------------------------------
+# TestFetch
+# ---------------------------------------------------------------------------
+
+_EXEL = Path(__file__).parent / "fixtures" / "Prod224_0012_01873499_20230131.html"
+
+
+def _companies_house_api(types: dict[str, bytes]):
+    """Stand in for the API, offering one filing in each of the given types."""
+    filing = {
+        "date": "2023-04-20",
+        "links": {"document_metadata": "https://document-api.test/document/abc"},
+        "description_values": {"made_up_date": "2023-01-31"},
+    }
+
+    def request(_client, path: str, *, accept: str = "", raw: bool = False, **_):
+        if raw:
+            return types[accept]
+        if path.startswith("/document/"):
+            return {"resources": {kind: {} for kind in types}}
+        return {"items": [filing]}
+
+    return patch.object(CompaniesHouseClient, "request", request)
+
+
+class TestFetch:
+    def _run(self, output: Path):
+        args = ["fetch", "01873499", "--api-key", "test", "-o", str(output)]
+        return runner.invoke(app, args)
+
+    def test_saves_tagged_accounts(self, tmp_path: Path):
         output = tmp_path / "out.parquet"
-        with _mock_official_files(tmp_path, "2024-06-01", "2024-06-02") as downloaded:
-            result = runner.invoke(
-                app,
-                ["ingest", "-o", str(output), "-s", "2024-06-01"],
-            )
-        assert result.exit_code == 0, result.stdout
-        assert [url[-10:] for url in downloaded] == ["2024-06-02"]
+        with _companies_house_api({"application/xhtml+xml": _EXEL.read_bytes()}):
+            result = self._run(output)
+        assert result.exit_code == 0, result.output
+        saved = pl.read_parquet(output)
+        assert set(saved["company_id"]) == {"01873499"}
+        assert set(saved["date"]) == {datetime.date(2023, 1, 31)}
+        turnover = saved["turnover_gross_operating_revenue"].to_list()
+        assert Decimal("9281499.00") in turnover
 
-    def test_help(self):
-        result = runner.invoke(app, ["ingest", "--help"], color=False)
-        assert result.exit_code == 0
-        assert "output" in result.stdout
-        assert "zip-dir" in result.stdout
-        assert "start-date" in result.stdout
-
-    def test_archive_dir_incremental(self, tmp_path: Path):
-        """--archive-dir skips ZIPs already in parquet by default."""
-        _write_zip(tmp_path / "data.zip", "A")
+    def test_reads_pdf_when_not_tagged(self, tmp_path: Path):
         output = tmp_path / "out.parquet"
-
-        # First ingest to populate parquet with zip_url referencing data.zip
-        result = runner.invoke(
-            app,
-            ["ingest", "-a", str(tmp_path), "-o", str(output)],
-        )
-        assert result.exit_code == 0, result.stdout
-
-        # Second run: data.zip already in parquet → nothing new
-        result2 = runner.invoke(
-            app,
-            ["ingest", "-a", str(tmp_path), "-o", str(output)],
-        )
-        assert result2.exit_code == 0, result2.stdout
-        assert "Nothing new" in result2.stdout
-
-    def test_archive_dir_no_incremental(self, tmp_path: Path):
-        """--no-incremental re-processes all ZIPs even if already in parquet."""
-        _write_zip(tmp_path / "data.zip", "A")
-        output = tmp_path / "out.parquet"
-
-        result = runner.invoke(
-            app,
-            ["ingest", "-a", str(tmp_path), "-o", str(output), "--no-incremental"],
-        )
-        assert result.exit_code == 0, result.stdout
-        assert "Done" in result.stdout
-
-
-# ---------------------------------------------------------------------------
-# TestGetIngestedZipBasenames
-# ---------------------------------------------------------------------------
-
-
-class TestGetIngestedZipBasenames:
-    def test_returns_basenames(self, tmp_path: Path):
-
-        rows = [
-            _make_row(zip_url="http://example.com/January2024.zip"),
-            _make_row(company_id="B", zip_url="/data/archive/February2024.zip"),
-        ]
-        df = _make_df(rows)
-        path = tmp_path / "data.parquet"
-        df.write_parquet(path)
-        basenames = get_ingested_zip_basenames(path)
-        assert "January2024.zip" in basenames
-        assert "February2024.zip" in basenames
-
-    def test_missing_file_returns_empty(self, tmp_path: Path):
-
-        result = get_ingested_zip_basenames(tmp_path / "nonexistent.parquet")
-        assert result == frozenset()
-
-    def test_null_zip_urls_ignored(self, tmp_path: Path):
-
-        rows = [_make_row(zip_url=None)]
-        df = _make_df(rows)
-        path = tmp_path / "data.parquet"
-        df.write_parquet(path)
-        result = get_ingested_zip_basenames(path)
-        assert result == frozenset()
-
-
-# ---------------------------------------------------------------------------
-# TestIngestFromArchiveDir
-# ---------------------------------------------------------------------------
-
-
-class TestIngestFromArchiveDir:
-    def test_ingests_all_zips_without_parquet(self, tmp_path: Path):
-        _write_zip(tmp_path / "data.zip", "A", "B")
-        result = ingest_from_archive_dir(tmp_path)
-        assert len(result) == 2
-
-    def test_skips_already_ingested_zips(self, tmp_path: Path):
-
-        zip_path = _write_zip(tmp_path / "data.zip", "A")
-
-        # Write parquet that already references data.zip
-        rows = [_make_row(zip_url=str(zip_path))]
-        parquet_path = tmp_path / "out.parquet"
-        _make_df(rows).write_parquet(parquet_path)
-
-        result = ingest_from_archive_dir(tmp_path, parquet_path=parquet_path)
-        assert result.is_empty()
-
-    def test_empty_directory_returns_empty(self, tmp_path: Path):
-
-        result = ingest_from_archive_dir(tmp_path)
-        assert result.is_empty()
-        assert result.schema == COMPANIES_HOUSE_SCHEMA
-
-
-# ---------------------------------------------------------------------------
-# TestCheckCompanyInZip
-# ---------------------------------------------------------------------------
-
-
-class TestCheckCompanyInZip:
-    def test_found_in_zip(self, tmp_path: Path):
-
-        zip_path = tmp_path / "test.zip"
-        with ZipFile(zip_path, "w") as zf:
-            zf.writestr("Prod224_0012_01873499_20230131.html", "data")
-        assert check_company_in_zip(zip_path, "01873499") is True
-
-    def test_not_found_in_zip(self, tmp_path: Path):
-
-        zip_path = tmp_path / "test.zip"
-        with ZipFile(zip_path, "w") as zf:
-            zf.writestr("Prod224_0012_99999999_20230131.html", "data")
-        assert check_company_in_zip(zip_path, "01873499") is False
-
-    def test_corrupt_zip_returns_false(self, tmp_path: Path):
-
-        zip_path = tmp_path / "bad.zip"
-        zip_path.write_bytes(b"not a zip")
-        assert check_company_in_zip(zip_path, "01873499") is False
-
-    def test_missing_file_returns_false(self, tmp_path: Path):
-
-        assert check_company_in_zip(tmp_path / "nonexistent.zip", "01873499") is False
-
-
-# ---------------------------------------------------------------------------
-# TestTailBuffer
-# ---------------------------------------------------------------------------
-
-
-class TestTailBuffer:
-    def test_seek_and_read_within_buffer(self):
-
-        data = b"ABCDEFGH"
-        total = 20
-        buf = _TailBuffer(data, total)
-        # tail_start = 20 - 8 = 12
-        buf.seek(12)
-        assert buf.read(4) == b"ABCD"
-        assert buf.tell() == 16
-
-    def test_read_before_buffer_raises(self):
-
-        data = b"TAIL"
-        total = 10
-        buf = _TailBuffer(data, total)
-        buf.seek(0)
-        with pytest.raises(io.UnsupportedOperation):
-            buf.read(6)  # starts at offset 0, before tail_start=6
-
-    def test_seek_from_end(self):
-
-        data = b"ABCD"
-        buf = _TailBuffer(data, 10)
-        pos = buf.seek(-4, 2)
-        assert pos == 6  # 10 - 4 = 6 (= tail_start)
-
-    def test_tell_updates_after_read(self):
-
-        data = b"X" * 16
-        buf = _TailBuffer(data, 16)
-        buf.seek(0)
-        buf.read(8)
-        assert buf.tell() == 8
-
-    def test_read_past_end_returns_empty(self):
-
-        buf = _TailBuffer(b"data", 4)
-        buf.seek(4)
-        assert buf.read(10) == b""
-
-
-# ---------------------------------------------------------------------------
-# TestFetchZipIndex (unit — mocks HTTP)
-# ---------------------------------------------------------------------------
-
-
-class TestFetchZipIndex:
-    def test_returns_filenames_from_zip(self):
-        """Build a real in-memory ZIP, mock HTTP to return its tail, check namelist."""
-
-        # Build a small real ZIP in memory
-        buf = _io.BytesIO()
-        with ZipFile(buf, "w") as zf:
-            zf.writestr("file_01873499_test.html", "data")
-            zf.writestr("other_file.html", "data")
-        zip_bytes = buf.getvalue()
-        total_size = len(zip_bytes)
-        content_range = f"bytes 0-{total_size - 1}/{total_size}"
-
-        def fake_urlopen(req, timeout=30):
-            resp = MagicMock()
-            resp.__enter__ = lambda s: s
-            resp.__exit__ = MagicMock(return_value=False)
-            resp.status = 206
-            resp.read.return_value = zip_bytes  # return full zip as "tail"
-            resp.headers = MagicMock()
-            resp.headers.get = lambda k, d="": (
-                content_range if k == "Content-Range" else d
-            )
-            return resp
-
-        with patch("urllib.request.urlopen", fake_urlopen):
-            names = fetch_zip_index("https://example.com/test.zip")
-
-        assert "file_01873499_test.html" in names
-        assert "other_file.html" in names
-
-    def test_bad_zip_raises(self):
-        """Server returns garbage → BadZipFile after both range attempts."""
-
-        def fake_urlopen(req, timeout=30):
-            resp = MagicMock()
-            resp.__enter__ = lambda s: s
-            resp.__exit__ = MagicMock(return_value=False)
-            resp.status = 206
-            resp.read.return_value = b"not a zip at all"
-            resp.headers = MagicMock()
-            resp.headers.get = lambda k, d="": (
-                "bytes 0-15/16" if k == "Content-Range" else d
-            )
-            return resp
-
+        rows = _make_df([_make_row(file_type="pdf")])
         with (
-            patch("urllib.request.urlopen", fake_urlopen),
-            pytest.raises(zipfile.BadZipFile),
+            _companies_house_api({"application/pdf": b"%PDF"}),
+            patch("companies_house.ingest.api.ingest_pdf_bytes", return_value=rows),
         ):
-            fetch_zip_index("https://example.com/bad.zip")
+            assert self._run(output).exit_code == 0
+        assert pl.read_parquet(output)["file_type"].to_list() == ["pdf"]
 
-
-# ---------------------------------------------------------------------------
-# TestCLICheckCompany
-# ---------------------------------------------------------------------------
-
-
-class TestCLICheckCompany:
-    def test_no_zip_source_exits_error(self):
-        result = runner.invoke(app, ["check-company", "01873499"])
-        assert result.exit_code == 2
-
-    def test_found_in_local_zip(self, tmp_path: Path):
-        zip_path = tmp_path / "test.zip"
-        with ZipFile(zip_path, "w") as zf:
-            zf.writestr("Prod224_0012_01873499_20230131.html", "data")
-        result = runner.invoke(app, ["check-company", "01873499", "-z", str(zip_path)])
-        assert result.exit_code == 0
-        assert "FOUND" in result.stdout
-
-    def test_not_found_in_local_zip(self, tmp_path: Path):
-        zip_path = tmp_path / "test.zip"
-        with ZipFile(zip_path, "w") as zf:
-            zf.writestr("other_company.html", "data")
-        result = runner.invoke(app, ["check-company", "01873499", "-z", str(zip_path)])
+    def test_failure_is_reported(self, tmp_path: Path):
+        output = tmp_path / "out.parquet"
+        with (
+            _companies_house_api({"application/pdf": b"%PDF"}),
+            patch(
+                "companies_house.ingest.api.ingest_pdf_bytes",
+                side_effect=ImportError("litellm is required"),
+            ),
+        ):
+            result = self._run(output)
         assert result.exit_code == 1
-        assert "NOT FOUND" in result.stdout
+        assert "litellm is required" in result.output
+        assert not output.exists()
 
-    def test_corrupt_zip_exits_error(self, tmp_path: Path):
-        zip_path = tmp_path / "bad.zip"
-        zip_path.write_bytes(b"not a zip")
-        result = runner.invoke(app, ["check-company", "01873499", "-z", str(zip_path)])
-        # check_company_in_zip returns False (doesn't raise), so exit=1 (not found)
+    def test_rejected_key(self, tmp_path: Path):
+        response = httpx.Response(401, request=httpx.Request("GET", "https://ch.test"))
+        with patch("httpx.get", return_value=response):
+            result = self._run(tmp_path / "out.parquet")
         assert result.exit_code == 1
+        assert "does not accept this API key" in result.output
 
-    def test_check_company_help(self):
-        result = runner.invoke(app, ["check-company", "--help"])
-        assert result.exit_code == 0
-        assert "zip-source" in result.stdout
+    def test_needs_a_key(self):
+        env = {"COMPANIES_HOUSE_API_KEY": None}
+        assert runner.invoke(app, ["fetch", "01873499"], env=env).exit_code == 2

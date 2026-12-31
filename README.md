@@ -17,7 +17,7 @@ Agent-Based Modelling using Companies House Account Data
 - Type-safe with full type annotations
 - Command-line interface built with Typer
 - XBRL and PDF ingestion for Companies House accounts data
-- DuckDB storage with upsert semantics for efficient OLAP queries
+- One Parquet file of accounts, searched with SQL through DuckDB
 - Companies House REST API client (search, filings, document download)
 - LLM-powered PDF extraction via litellm (Anthropic, OpenAI, Ollama, etc.)
 - Agent-based model (ABM) simulating UK macroeconomic dynamics
@@ -64,25 +64,16 @@ print(companies_house_abm.__version__)
 ### Companies House CLI
 
 ```bash
-# Search for a company
-companies-house search "Exel Computer Systems"
+# Read folders of bulk accounts ZIPs into one Parquet file, latest files included
+companies-house build ./zips/ --download ./daily/ --output accounts.parquet
 
-# List filing history
-companies-house filings 01873499 --category accounts --api-key YOUR_KEY
+# Fetch one company's accounts from the API (tagged accounts, or PDF via a language model)
+companies-house fetch 01873499 --output accounts.parquet --api-key YOUR_KEY
 
-# Fetch filings and store in DuckDB (XBRL + PDF via LLM)
-companies-house fetch 01873499 --db companies.duckdb --api-key YOUR_KEY
+# Search the file with SQL
+companies-house query "SELECT company_id, shareholder_funds FROM accounts LIMIT 10" --parquet accounts.parquet
 
-# Ingest bulk XBRL data into DuckDB
-companies-house ingest --archive-dir ./zips/ --db companies.duckdb
-
-# Ingest bulk XBRL data into Parquet instead
-companies-house ingest --zip-dir ./zips/ --output accounts.parquet
-
-# Query the DuckDB database
-companies-house db-query "SELECT company_id, turnover_gross_operating_revenue FROM filings LIMIT 10" --db companies.duckdb
-
-# Generate a financial analysis report
+# Write a financial analysis of one company
 companies-house report "Exel Computer Systems" --parquet accounts.parquet
 ```
 

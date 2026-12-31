@@ -469,6 +469,22 @@ class _Filing:
 
 
 def read_accounts(name: str, content: bytes, source: str | None = None) -> list[Row]:
+    """Read one file from a bulk archive. See :func:`read_document`.
+
+    Files that are not filings give no rows.
+
+    Args:
+        name: File name within the bulk archive.
+        content: The file itself.
+        source: The archive it came from, recorded in ``zip_url``.
+    """
+    filing_name = parse_file_name(name)
+    return [] if filing_name is None else read_document(filing_name, content, source)
+
+
+def read_document(
+    filing_name: FilingName, content: bytes, source: str | None = None
+) -> list[Row]:
     """Turn one filing into rows laid out as ``COMPANIES_HOUSE_SCHEMA``.
 
     There is a row for each period the accounts give figures for, latest first.
@@ -478,16 +494,12 @@ def read_accounts(name: str, content: bytes, source: str | None = None) -> list[
 
     A figure that cannot be read is left empty. A filing with no figures gives
     one row, and one that is not XBRL at all gives a row with ``error`` set.
-    Files that are not filings give no rows.
 
     Args:
-        name: File name within the bulk archive.
+        filing_name: Which filing this is.
         content: The file itself.
-        source: The archive it came from, recorded in ``zip_url``.
+        source: Where it came from, recorded in ``zip_url``.
     """
-    filing_name = parse_file_name(name)
-    if filing_name is None:
-        return []
     # Entities are left alone so that a hostile file cannot expand them.
     parser = etree.XMLParser(recover=True, huge_tree=True, resolve_entities=False)
     try:

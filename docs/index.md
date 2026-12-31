@@ -35,17 +35,14 @@ print(companies_house_abm.__version__)
 Each package has its own command: `companies-house` for company accounts, `ukd` for
 UK economic data, and `companies_house_abm` for the model.
 
-#### Ingest XBRL data
+#### Build a file of company accounts
 
 ```bash
-# Stream all available data from the Companies House API
-companies-house ingest --output accounts.parquet
+# Read folders of accounts ZIPs into one Parquet file
+companies-house build ./zips/ --output accounts.parquet
 
-# Ingest from local ZIP files
-companies-house ingest --zip-dir ./zips/ --output accounts.parquet
-
-# Stream data from a specific start date
-companies-house ingest --start-date 2024-01-01 --output accounts.parquet
+# Download the latest daily ZIPs first, and include them
+companies-house build ./zips/ --download ./daily/ --output accounts.parquet
 ```
 
 #### Fetch UK economic data

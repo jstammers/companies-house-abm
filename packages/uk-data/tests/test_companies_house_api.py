@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import base64
 import json
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import httpx
 
 from uk_data.api.client import APIConfig, CompaniesHouseClient
 from uk_data.api.filings import (
+    document_types,
     download_document,
     get_account_filings,
     get_filing_history,
@@ -174,6 +175,11 @@ class TestFilings:
         with patch("uk_data.api.client.httpx.get", return_value=resp):
             filings = get_account_filings(client, "01873499")
             assert len(filings) == 1
+
+    def test_document_types(self):
+        client = MagicMock()
+        client.request.return_value = {"resources": {"application/pdf": {}}}
+        assert document_types(client, "abc") == {"application/pdf"}
 
     def test_download_document(self):
         config = APIConfig(api_key="test")

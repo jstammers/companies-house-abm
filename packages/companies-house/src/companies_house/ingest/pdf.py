@@ -8,16 +8,15 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import polars as pl
 
 from companies_house.schema import COMPANIES_HOUSE_SCHEMA, CompanyFiling
 
-if TYPE_CHECKING:
-    from pathlib import Path
-
 logger = logging.getLogger(__name__)
+
+DEFAULT_MODEL = "claude-sonnet-5-6"
 
 # The system prompt instructs the LLM to extract financial data from the
 # PDF text into the CompanyFiling JSON schema.
@@ -48,38 +47,6 @@ Instructions:
 """
 
 
-def extract_text_from_pdf(pdf_path: Path) -> str:
-    """Extract text from a PDF file using kreuzberg.
-
-    Parameters
-    ----------
-    pdf_path:
-        Path to the PDF file.
-
-    Returns
-    -------
-    str
-        Extracted text content.
-
-    Raises
-    ------
-    ImportError
-        If kreuzberg is not installed.
-    """
-    try:
-        from kreuzberg import extract_file
-    except ImportError as exc:
-        raise ImportError(
-            "kreuzberg is required for PDF extraction. "
-            "Install it with: pip install 'companies-house[pdf]'"
-        ) from exc
-
-    import asyncio
-
-    result = asyncio.run(extract_file(pdf_path))
-    return result.content
-
-
 def extract_text_from_pdf_bytes(pdf_bytes: bytes) -> str:
     """Extract text from PDF bytes using kreuzberg.
 
@@ -99,24 +66,21 @@ def extract_text_from_pdf_bytes(pdf_bytes: bytes) -> str:
         If kreuzberg is not installed.
     """
     try:
-        from kreuzberg import extract_from_buffer
+        from kreuzberg import extract_bytes_sync
     except ImportError as exc:
         raise ImportError(
             "kreuzberg is required for PDF extraction. "
             "Install it with: pip install 'companies-house[pdf]'"
         ) from exc
 
-    import asyncio
-
-    result = asyncio.run(extract_from_buffer(pdf_bytes, mime_type="application/pdf"))
-    return result.content
+    return extract_bytes_sync(pdf_bytes, mime_type="application/pdf").content
 
 
 def extract_filing_with_llm(
     text: str,
     company_id: str,
     *,
-    model: str = "claude-sonnet-4-20250514",
+    model: str = DEFAULT_MODEL,
     **litellm_kwargs: Any,
 ) -> CompanyFiling:
     """Pass extracted PDF text to an LLM to get structured financial data.
@@ -131,7 +95,7 @@ def extract_filing_with_llm(
     company_id:
         Companies House registered number (used as a hint and fallback).
     model:
-        litellm model identifier (e.g. ``"claude-sonnet-4-20250514"``,
+        litellm model identifier (e.g. ``"claude-sonnet-5-6"``,
         ``"gpt-4o"``, ``"ollama/llama3"``).
     **litellm_kwargs:
         Additional keyword arguments passed to ``litellm.completion()``.
@@ -153,7 +117,7 @@ def extract_filing_with_llm(
     except ImportError as exc:
         raise ImportError(
             "litellm is required for LLM extraction. "
-            "Install it with: pip install 'companies-house[llm]'"
+            "Install it with: pip install litellm"
         ) from exc
 
     schema = CompanyFiling.model_json_schema()
@@ -194,49 +158,11 @@ def extract_filing_with_llm(
     return CompanyFiling.model_validate(data)
 
 
-def ingest_pdf(
-    pdf_path: Path,
-    company_id: str,
-    *,
-    model: str = "claude-sonnet-4-20250514",
-    **litellm_kwargs: Any,
-) -> pl.DataFrame:
-    """Full pipeline: PDF file -> text -> LLM -> validated DataFrame.
-
-    Parameters
-    ----------
-    pdf_path:
-        Path to a Companies House PDF filing.
-    company_id:
-        Companies House registered number.
-    model:
-        litellm model identifier.
-    **litellm_kwargs:
-        Additional arguments for ``litellm.completion()``.
-
-    Returns
-    -------
-    pl.DataFrame
-        Single-row DataFrame conforming to ``COMPANIES_HOUSE_SCHEMA``.
-    """
-    logger.info("Extracting text from PDF: %s", pdf_path)
-    text = extract_text_from_pdf(pdf_path)
-
-    logger.info("Sending %d chars to LLM (%s) for extraction", len(text), model)
-    filing = extract_filing_with_llm(text, company_id, model=model, **litellm_kwargs)
-
-    row = filing.to_polars_row()
-    # Set file_type to indicate PDF source
-    row["file_type"] = "pdf"
-
-    return pl.DataFrame([row], schema=COMPANIES_HOUSE_SCHEMA)
-
-
 def ingest_pdf_bytes(
     pdf_bytes: bytes,
     company_id: str,
     *,
-    model: str = "claude-sonnet-4-20250514",
+    model: str = DEFAULT_MODEL,
     **litellm_kwargs: Any,
 ) -> pl.DataFrame:
     """Full pipeline: PDF bytes -> text -> LLM -> validated DataFrame.

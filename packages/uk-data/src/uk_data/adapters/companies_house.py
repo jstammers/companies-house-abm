@@ -15,7 +15,7 @@ four SIC codes per company.
 
 The downloaded file follows the naming pattern::
 
-    BasicCompanyDataAsOneFile-YYYY-MM-01.zip
+    BasicCompanyDataAsOneFile-YYYY-MM-DD.zip
 
 The output of :func:`fetch_sic_codes` is a Polars DataFrame with columns
 ``companies_house_registered_number`` and ``sic_code`` that can be passed
@@ -41,6 +41,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
+import httpx
 import polars as pl
 
 from uk_data.adapters.base import BaseAdapter
@@ -55,15 +56,6 @@ from uk_data.utils.timeseries import date_to_utc_datetime
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
-# URL pattern
-# ---------------------------------------------------------------------------
-
-_BULK_URL_TEMPLATE = (
-    "https://download.companieshouse.gov.uk/"
-    "BasicCompanyDataAsOneFile-{year:04d}-{month:02d}-01.zip"
-)
-
-# ---------------------------------------------------------------------------
 # CSV column names in the raw Companies House bulk data
 # ---------------------------------------------------------------------------
 
@@ -75,33 +67,26 @@ _COL_SIC_1 = "SICCode.SicText_1"
 _DOWNLOAD_TIMEOUT = 600  # 10 minutes
 
 
-# Accounts filed in the last week or so, one ZIP for each day.
+# Pages listing the files on offer. File names contain the date of publication.
+_COMPANIES_INDEX_URL = "https://download.companieshouse.gov.uk/en_output.html"
+_COMPANIES_LINK = re.compile(
+    r'href="([^"]*BasicCompanyDataAsOneFile-(\d{4}-\d\d-\d\d)\.zip)"'
+)
 _ACCOUNTS_INDEX_URL = "https://download.companieshouse.gov.uk/en_accountsdata.html"
 _ACCOUNTS_LINK = re.compile(
     r'href="([^"]*Accounts_Bulk_Data-(\d{4}-\d\d-\d\d)[^"/]*\.zip)"'
 )
 
 
-def _bulk_url(year: int, month: int) -> str:
-    """Build the download URL for the given month."""
-    return _BULK_URL_TEMPLATE.format(year=year, month=month)
-
-
-def _candidate_urls() -> list[str]:
-    """Return download URLs to try, most recent first.
-
-    Companies House typically publishes within 5 working days of month end, so
-    the current-month file may not yet exist early in the month. We fall back
-    to the previous month automatically.
-    """
-    today = date.today()
-    urls = [_bulk_url(today.year, today.month)]
-    # Previous month fallback
-    if today.month == 1:
-        urls.append(_bulk_url(today.year - 1, 12))
-    else:
-        urls.append(_bulk_url(today.year, today.month - 1))
-    return urls
+def _listed_files(index_url: str, link: re.Pattern[str]) -> list[tuple[date, str]]:
+    """Return the date and URL of each file that a page links to, oldest first."""
+    page = get_text(index_url, timeout=60)
+    return sorted(
+        {
+            (date.fromisoformat(day), urllib.parse.urljoin(index_url, target))
+            for target, day in link.findall(page)
+        }
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -237,8 +222,7 @@ def fetch_sic_codes(
 ) -> pl.DataFrame:
     """Download Companies House bulk data and extract primary SIC codes.
 
-    Tries the current month's snapshot first, then falls back to the
-    previous month if the current file is not yet published.
+    Uses the newest snapshot listed on the Companies House website.
 
     The resulting DataFrame has one row per company and can be passed
     directly to
@@ -258,7 +242,7 @@ def fetch_sic_codes(
         - ``sic_code`` — 5-digit SIC 2007 code string (e.g. ``"62020"``).
 
     Raises:
-        RuntimeError: If the download fails for all candidate URLs.
+        RuntimeError: If the file cannot be downloaded or read.
 
     Example::
 
@@ -268,32 +252,31 @@ def fetch_sic_codes(
         >>> "sic_code" in df.columns
         True
     """
-    last_exc: Exception | None = None
-    for url in _candidate_urls():
-        tmp_path: str | None = None
+    try:
+        files = _listed_files(_COMPANIES_INDEX_URL, _COMPANIES_LINK)
+        if not files:
+            msg = f"No company data file is listed on {_COMPANIES_INDEX_URL}"
+            raise ValueError(msg)
+        zip_path = _stream_to_tempfile(files[-1][1])
         try:
-            tmp_path = _stream_to_tempfile(url)
-            raw = _parse_bulk_zip(tmp_path)
-            df = _normalise(raw)
-            logger.info("Extracted SIC codes for %d companies", len(df))
-            if output_path is not None:
-                output_path.parent.mkdir(parents=True, exist_ok=True)
-                df.write_parquet(output_path)
-                logger.info("SIC code lookup saved to %s", output_path)
-            return df
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            logger.warning("Could not fetch %s: %s", url, exc)
-            last_exc = exc
-        except Exception as exc:
-            logger.warning("Failed to parse bulk data from %s: %s", url, exc)
-            last_exc = exc
+            df = _normalise(_parse_bulk_zip(zip_path))
         finally:
-            if tmp_path is not None:
-                Path(tmp_path).unlink(missing_ok=True)
-
-    raise RuntimeError(
-        "Could not download Companies House bulk company data from any URL"
-    ) from last_exc
+            Path(zip_path).unlink(missing_ok=True)
+    except (
+        httpx.HTTPError,
+        OSError,
+        ValueError,
+        zipfile.BadZipFile,
+        pl.exceptions.PolarsError,
+    ) as exc:
+        msg = "Could not download Companies House bulk company data"
+        raise RuntimeError(msg) from exc
+    logger.info("Extracted SIC codes for %d companies", len(df))
+    if output_path is not None:
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        df.write_parquet(output_path)
+        logger.info("SIC code lookup saved to %s", output_path)
+    return df
 
 
 def accounts_files() -> list[tuple[date, str]]:
@@ -304,12 +287,7 @@ def accounts_files() -> list[tuple[date, str]]:
     Returns:
         Pairs of the date a file was published and its URL.
     """
-    page = get_text(_ACCOUNTS_INDEX_URL, timeout=60)
-    files = {
-        (date.fromisoformat(day), urllib.parse.urljoin(_ACCOUNTS_INDEX_URL, link))
-        for link, day in _ACCOUNTS_LINK.findall(page)
-    }
-    return sorted(files)
+    return _listed_files(_ACCOUNTS_INDEX_URL, _ACCOUNTS_LINK)
 
 
 def download_accounts_file(url: str) -> Path:

@@ -1,7 +1,7 @@
 """Canonical schema for Companies House filing records.
 
 Provides both a Polars schema (for DataFrame operations / Parquet I/O) and a
-Pydantic model (for LLM extraction, API validation, and DuckDB mapping).
+Pydantic model (for LLM extraction and API validation).
 """
 
 from __future__ import annotations
@@ -229,30 +229,3 @@ class CompanyFiling(BaseModel):
     def polars_schema(cls) -> dict[str, pl.DataType]:
         """Return the canonical Polars schema."""
         return dict(COMPANIES_HOUSE_SCHEMA)
-
-    @classmethod
-    def duckdb_ddl(cls, table_name: str = "filings") -> str:
-        """Generate a CREATE TABLE statement for DuckDB."""
-        _type_map: dict[str, str] = {}
-        for col_name, dtype in COMPANIES_HOUSE_SCHEMA.items():
-            if dtype == pl.Utf8:
-                _type_map[col_name] = "VARCHAR"
-            elif dtype == pl.Date:
-                _type_map[col_name] = "DATE"
-            elif dtype == pl.Boolean:
-                _type_map[col_name] = "BOOLEAN"
-            elif isinstance(dtype, pl.Decimal):
-                _type_map[col_name] = f"DECIMAL({dtype.precision}, {dtype.scale})"
-            else:
-                _type_map[col_name] = "VARCHAR"
-
-        pk_cols = ", ".join(DEDUP_COLUMNS)
-        col_defs = ",\n    ".join(
-            f"{name} {sql_type}" for name, sql_type in _type_map.items()
-        )
-        return (
-            f"CREATE TABLE IF NOT EXISTS {table_name} (\n"
-            f"    {col_defs},\n"
-            f"    PRIMARY KEY ({pk_cols})\n"
-            f");"
-        )

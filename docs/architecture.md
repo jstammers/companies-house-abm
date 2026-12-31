@@ -48,7 +48,8 @@ packages/
 │       ├── cli.py                    # Typer CLI: ingest, search, filings, fetch, report, migrate, db-query
 │       ├── ingest/                   # Ingestion pipelines
 │       │   ├── base.py               # IngestSource protocol
-│       │   ├── xbrl.py               # XBRL from ZIPs/streaming (stream-read-xbrl)
+│       │   ├── accounts.py           # Reads one set of accounts (iXBRL or XBRL)
+│       │   ├── xbrl.py               # Runs it over ZIPs, in parallel, and merges
 │       │   └── pdf.py                # PDF via kreuzberg text extraction (optional dep)
 │       ├── storage/                  # DuckDB storage layer
 │       │   ├── db.py                 # CompaniesHouseDB: upsert, query, export/import
@@ -155,6 +156,8 @@ The 39-column Companies House schema has two representations in
 
 - **Parquet** (legacy): Read/write via
   `companies_house.ingest.xbrl.merge_and_write()`. Dedup is read-all-rewrite.
+  For the full archive use `build_dataset()`, which keeps a Parquet file for each
+  ZIP and merges them without holding everything in memory.
 - **DuckDB** (preferred): `CompaniesHouseDB` in `companies_house.storage.db`.
   Uses composite PK for upsert. Default path: `~/.companies_house/data.duckdb`.
 
@@ -209,7 +212,7 @@ require it are skipped automatically when the extension is not built.
 | typer | CLI framework |
 | pydantic | Schema validation |
 
-Optional: `stream-read-xbrl` (xbrl), `kreuzberg` (pdf), `numpy`+`scipy`
+Optional: `lxml` (xbrl), `kreuzberg` (pdf), `numpy`+`scipy`
 (analysis). Depends on `uk-data` for the Companies House REST API client.
 
 ### uk-data (data-loading package)

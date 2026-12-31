@@ -104,9 +104,8 @@ known-first-party = ["companies_house_abm", "companies_house", "uk_data"]
 "notebooks/**/*.py" = ["B018", "E501", "PLC0206", "PLC0415"]
 # CLI commands use lazy imports intentionally (startup time + optional deps)
 "**/cli.py" = ["PLC0415"]
-# Optional-dependency adapters: kreuzberg (pdf), stream-read-xbrl (xbrl)
+# Optional-dependency adapter: kreuzberg (pdf)
 "packages/companies-house/src/companies_house/ingest/pdf.py" = ["PLC0415"]
-"packages/companies-house/src/companies_house/ingest/xbrl.py" = ["PLC0415"]
 # bank.py: Mortgage deferred to break circular import (runtime import inside method)
 "packages/companies-house-abm/src/companies_house_abm/abm/agents/bank.py" = ["PLC0415"]
 

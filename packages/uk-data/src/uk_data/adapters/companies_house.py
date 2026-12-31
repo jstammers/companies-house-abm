@@ -31,8 +31,10 @@ from __future__ import annotations
 import io
 import logging
 import os
+import re
 import tempfile
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 from datetime import date, datetime
@@ -47,7 +49,7 @@ from uk_data.api.filings import get_filing_history
 from uk_data.api.search import search_companies
 from uk_data.models import Entity, Event
 from uk_data.transformers import EntityTransformer, EventTransformer
-from uk_data.utils.http import _USER_AGENT
+from uk_data.utils.http import _USER_AGENT, get_text
 from uk_data.utils.timeseries import date_to_utc_datetime
 
 logger = logging.getLogger(__name__)
@@ -71,6 +73,13 @@ _COL_SIC_1 = "SICCode.SicText_1"
 # Timeout for the bulk download — the file is ~400 MB so needs more time than
 # the default 30 s used for small API responses.
 _DOWNLOAD_TIMEOUT = 600  # 10 minutes
+
+
+# Accounts filed in the last week or so, one ZIP for each day.
+_ACCOUNTS_INDEX_URL = "https://download.companieshouse.gov.uk/en_accountsdata.html"
+_ACCOUNTS_LINK = re.compile(
+    r'href="([^"]*Accounts_Bulk_Data-(\d{4}-\d\d-\d\d)[^"/]*\.zip)"'
+)
 
 
 def _bulk_url(year: int, month: int) -> str:
@@ -285,6 +294,30 @@ def fetch_sic_codes(
     raise RuntimeError(
         "Could not download Companies House bulk company data from any URL"
     ) from last_exc
+
+
+def accounts_files() -> list[tuple[date, str]]:
+    """List the daily files of company accounts, oldest first.
+
+    Companies House only keeps about the last week of these on its website.
+
+    Returns:
+        Pairs of the date a file was published and its URL.
+    """
+    page = get_text(_ACCOUNTS_INDEX_URL, timeout=60)
+    files = {
+        (date.fromisoformat(day), urllib.parse.urljoin(_ACCOUNTS_INDEX_URL, link))
+        for link, day in _ACCOUNTS_LINK.findall(page)
+    }
+    return sorted(files)
+
+
+def download_accounts_file(url: str) -> Path:
+    """Download one file of accounts to a temporary file and return its path.
+
+    The files can be several hundred megabytes. The caller deletes the file.
+    """
+    return Path(_stream_to_tempfile(url))
 
 
 class CompaniesHouseAdapter(BaseAdapter):

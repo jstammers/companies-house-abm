@@ -1,27 +1,41 @@
 """XBRL ingestion pipeline for Companies House bulk data.
 
-Handles both old-style XML (UK GAAP, pre-2014) and modern inline iXBRL HTML
-archives transparently via ``stream-read-xbrl``.
+Reads both old-style XML (UK GAAP, pre-2014) and modern inline iXBRL archives.
+:mod:`companies_house.ingest.accounts` reads each filing. This module runs it over
+whole archives, in several processes, and puts the results together.
 """
 
 from __future__ import annotations
 
+import calendar
+import datetime
+import functools
 import io
 import logging
+import multiprocessing
+import os
+import re
 import urllib.error
 import urllib.request
 import zipfile
+import zlib
+from collections import deque
+from concurrent.futures import ProcessPoolExecutor
+from itertools import batched
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import polars as pl
-from stream_read_xbrl import stream_read_xbrl_sync, stream_read_xbrl_zip
+import pyarrow.parquet as pq
 
+from companies_house.ingest.accounts import parse_file_name, read_accounts
 from companies_house.schema import COMPANIES_HOUSE_SCHEMA, DEDUP_COLUMNS
+from uk_data.adapters.companies_house import accounts_files, download_accounts_file
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Sequence
+    from collections.abc import Iterable, Iterator, Sequence
+    from concurrent.futures import Future
     from datetime import date
-    from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
@@ -39,17 +53,21 @@ _RETRY_RANGE_BYTES = 67_108_864  # 64 MB
 
 
 def infer_start_date(parquet_path: Path) -> date | None:
-    """Scan parquet for max ``date`` column value.
+    """Return when the newest archive in a Parquet file was published.
 
+    Falls back to the latest accounting date if the archives' names do not say.
     Returns None if the file is missing or empty.
     """
     if not parquet_path.exists():
         return None
     try:
-        result = pl.scan_parquet(parquet_path).select(pl.col("date").max()).collect()
-        if result.is_empty() or result[0, 0] is None:
-            return None
-        return result[0, 0]
+        data = pl.scan_parquet(parquet_path)
+        archives = data.select(pl.col("zip_url").drop_nulls().unique()).collect()
+        published = [_published(Path(url))[0] for url in archives["zip_url"]]
+        newest = max(published, default=datetime.date.min)
+        if newest > datetime.date.min:
+            return newest
+        return data.select(pl.col("date").max()).collect().item()
     except Exception:
         logger.warning("Could not read parquet at %s", parquet_path, exc_info=True)
         return None
@@ -61,78 +79,258 @@ def deduplicate(df: pl.DataFrame) -> pl.DataFrame:
 
 
 # ---------------------------------------------------------------------------
-# ZIP / stream ingestion
+# Reading archives
 # ---------------------------------------------------------------------------
 
+# Filings handed to a process at a time. Archives smaller than this are read
+# directly, which is quicker than starting other processes.
+_BATCH_SIZE = 1000
 
-def _zip_bytes_iter(zip_path: Path) -> Generator[bytes]:
-    """Yield 64KB chunks from a local ZIP file."""
-    chunk_size = 64 * 1024
-    with zip_path.open("rb") as f:
-        while True:
-            chunk = f.read(chunk_size)
-            if not chunk:
-                break
-            yield chunk
+_MONTHLY_NAME = re.compile(r"Accounts_Monthly_Data-(?:.*To)?([A-Za-z]+)\s*(\d{4})")
+_DAILY_NAME = re.compile(r"Accounts_Bulk_Data-(\d{4}-\d\d-\d\d)")
 
 
-def ingest_from_zips(zip_paths: Sequence[Path]) -> pl.DataFrame:
-    """Process local ZIP files via ``stream_read_xbrl_zip``.
+def _published(zip_path: Path) -> tuple[date, str]:
+    """Sort key putting archives in the order they were published."""
+    name = zip_path.name
+    try:
+        if match := _DAILY_NAME.match(name):
+            return datetime.date.fromisoformat(match[1]), name
+        if match := _MONTHLY_NAME.match(name):
+            month = datetime.datetime.strptime(match[1][:3], "%b").month
+            year = int(match[2])
+            last_day = calendar.monthrange(year, month)[1]
+            return datetime.date(year, month, last_day), name
+    except ValueError:
+        pass
+    return datetime.date.min, name
 
-    Corrupt or unreadable ZIPs are logged and skipped.
+
+def find_archives(*directories: Path) -> list[Path]:
+    """Return the ZIPs in *directories* in the order they were published.
+
+    Order matters where a company files twice for the same date, since the
+    later filing is the one kept.
     """
-    frames: list[pl.DataFrame] = []
-    for zip_path in zip_paths:
+    found = [path for directory in directories for path in directory.glob("*.zip")]
+    return sorted(found, key=_published)
+
+
+def _filing_names(zip_path: Path) -> list[str]:
+    """Names of the filings in a ZIP, with revised ones last."""
+    with zipfile.ZipFile(zip_path) as archive:
+        names = [(parse_file_name(name), name) for name in archive.namelist()]
+    skipped = sum(parsed is None for parsed, _ in names)
+    if skipped:
+        logger.warning("%d files in %s are not filings", skipped, zip_path)
+    filings = [(parsed.revised, name) for parsed, name in names if parsed is not None]
+    return [name for _, name in sorted(filings, key=lambda filing: filing[0])]
+
+
+@functools.lru_cache(maxsize=2)
+def _open_zip(zip_path: Path) -> zipfile.ZipFile:
+    """Keep an archive open between batches: listing a big one takes a while."""
+    return zipfile.ZipFile(zip_path)
+
+
+def _read_batch(zip_path: Path, names: Sequence[str]) -> pl.DataFrame:
+    archive = _open_zip(zip_path)
+    rows = []
+    for name in names:
         try:
-            with stream_read_xbrl_zip(
-                _zip_bytes_iter(zip_path), zip_url=str(zip_path)
-            ) as (_columns, rows):
-                df = pl.DataFrame(
-                    list(rows),
-                    orient="row",
-                    schema=COMPANIES_HOUSE_SCHEMA,
-                )
-                frames.append(df)
-                logger.info("Ingested %d rows from %s", len(df), zip_path)
-        except Exception:
-            logger.warning("Skipping corrupt ZIP: %s", zip_path, exc_info=True)
-    if not frames:
-        return pl.DataFrame(schema=COMPANIES_HOUSE_SCHEMA)
-    return pl.concat(frames)
+            content = archive.read(name)
+        except (zipfile.BadZipFile, zlib.error, EOFError):
+            logger.warning("Skipping damaged file %s in %s", name, zip_path)
+            continue
+        rows += read_accounts(name, content, str(zip_path))
+    return pl.DataFrame(rows, orient="row", schema=COMPANIES_HOUSE_SCHEMA)
+
+
+def iter_archives(
+    zip_paths: Iterable[Path], *, workers: int | None = None
+) -> Iterator[tuple[Path, pl.DataFrame]]:
+    """Read ZIPs one after another, yielding each with its rows.
+
+    Archives that cannot be opened are logged and skipped.
+
+    Args:
+        zip_paths: The archives to read.
+        workers: Processes to use. Defaults to the number of cores, less two.
+    """
+    if workers is None:
+        workers = max(1, (os.process_cpu_count() or 1) - 2)
+
+    def batches() -> Iterator[tuple[Path, list[tuple[str, ...]]]]:
+        for zip_path in zip_paths:
+            try:
+                names = _filing_names(zip_path)
+            except (zipfile.BadZipFile, OSError):
+                logger.warning("Skipping unreadable ZIP: %s", zip_path, exc_info=True)
+                continue
+            yield zip_path, list(batched(names, _BATCH_SIZE, strict=False))
+
+    pool: ProcessPoolExecutor | None = None
+    # Archives being read. Looking ahead keeps every process busy while the
+    # last batches of an archive finish.
+    waiting: deque[tuple[Path, list[Future[pl.DataFrame]]]] = deque()
+    unfinished = 0
+
+    def finish() -> tuple[Path, pl.DataFrame]:
+        nonlocal unfinished
+        zip_path, futures = waiting.popleft()
+        unfinished -= len(futures)
+        return zip_path, _concat([future.result() for future in futures])
+
+    try:
+        for zip_path, parts in batches():
+            if workers == 1 or (pool is None and len(parts) <= 1):
+                yield zip_path, _concat([_read_batch(zip_path, p) for p in parts])
+                continue
+            if pool is None:
+                # "spawn" because polars can hang in a forked process.
+                context = multiprocessing.get_context("spawn")
+                pool = ProcessPoolExecutor(workers, mp_context=context)
+            waiting.append(
+                (zip_path, [pool.submit(_read_batch, zip_path, p) for p in parts])
+            )
+            unfinished += len(parts)
+            while unfinished > 2 * workers and len(waiting) > 1:
+                yield finish()
+        while waiting:
+            yield finish()
+    finally:
+        if pool is not None:
+            pool.shutdown(cancel_futures=True)
+        _open_zip.cache_clear()
+
+
+def _concat(frames: list[pl.DataFrame]) -> pl.DataFrame:
+    return pl.concat(frames) if frames else pl.DataFrame(schema=COMPANIES_HOUSE_SCHEMA)
+
+
+def ingest_from_zips(
+    zip_paths: Sequence[Path], *, workers: int | None = None
+) -> pl.DataFrame:
+    """Read local ZIP files into one table, held in memory.
+
+    Corrupt or unreadable ZIPs are logged and skipped. For more than a few
+    monthly archives use :func:`build_dataset`, which works from disk.
+    """
+    frames = []
+    for zip_path, frame in iter_archives(zip_paths, workers=workers):
+        logger.info("Ingested %d rows from %s", len(frame), zip_path)
+        frames.append(frame)
+    return _concat(frames)
 
 
 def ingest_from_stream(*, start_date: date | None = None) -> pl.DataFrame:
-    """Download and ingest XBRL data from Companies House.
+    """Download and read the daily files that Companies House offers.
 
-    If *start_date* is provided, only data after that date is ingested.
+    Its website only keeps about the last week. If *start_date* is provided,
+    only files published after that date are used.
     """
-    import datetime
+    frames = []
+    for published, url in accounts_files():
+        if start_date is not None and published <= start_date:
+            continue
+        zip_path = download_accounts_file(url)
+        try:
+            frame = ingest_from_zips([zip_path])
+        finally:
+            zip_path.unlink(missing_ok=True)
+        logger.info("Ingested %d rows for %s", len(frame), published)
+        frames.append(frame.with_columns(zip_url=pl.lit(url)))
+    return _concat(frames)
 
-    if start_date is not None:
-        after_date = start_date
-    else:
-        after_date = datetime.date(datetime.MINYEAR, 1, 1)
 
-    frames: list[pl.DataFrame] = []
-    with stream_read_xbrl_sync(
-        ingest_data_after_date=after_date,
-    ) as (_columns, date_range_and_rows):
-        for (batch_start, batch_end), rows in date_range_and_rows:
-            df = pl.DataFrame(
-                list(rows),
-                orient="row",
-                schema=COMPANIES_HOUSE_SCHEMA,
-            )
-            frames.append(df)
-            logger.info(
-                "Ingested %d rows for %s to %s",
-                len(df),
-                batch_start,
-                batch_end,
-            )
-    if not frames:
-        return pl.DataFrame(schema=COMPANIES_HOUSE_SCHEMA)
-    return pl.concat(frames)
+# ---------------------------------------------------------------------------
+# Building the full dataset
+# ---------------------------------------------------------------------------
+
+
+def build_dataset(
+    zip_paths: Sequence[Path],
+    output_path: Path,
+    parts_dir: Path,
+    *,
+    workers: int | None = None,
+) -> int:
+    """Read any number of ZIPs into one de-duplicated Parquet file.
+
+    Each ZIP's rows are first saved in *parts_dir*. A ZIP already there is not
+    read again, so a stopped run carries on where it left off and new archives
+    can be added later. Delete the folder to read everything afresh.
+
+    Args:
+        zip_paths: Archives, oldest first. Where filings cover the same company
+            and dates, the last one is kept.
+        output_path: The Parquet file to write.
+        parts_dir: Folder for the rows of each ZIP.
+        workers: Processes to use. Defaults to the number of cores, less two.
+
+    Returns:
+        The number of rows written.
+    """
+    parts_dir.mkdir(parents=True, exist_ok=True)
+    parts = {path: parts_dir / f"{path.stem}.parquet" for path in zip_paths}
+    if len(set(parts.values())) < len(parts):
+        msg = "Two archives have the same file name"
+        raise ValueError(msg)
+    pending = [path for path, part in parts.items() if not part.exists()]
+    logger.info("%d of %d ZIPs still to read", len(pending), len(parts))
+    for done, (zip_path, frame) in enumerate(
+        iter_archives(pending, workers=workers), start=1
+    ):
+        _write_whole(frame, parts[zip_path])
+        logger.info(
+            "%d/%d: %d rows from %s", done, len(pending), len(frame), zip_path.name
+        )
+    return merge_parts([part for part in parts.values() if part.exists()], output_path)
+
+
+def _write_whole(frame: pl.DataFrame, path: Path) -> None:
+    """Write a file so that it is never seen half finished."""
+    partial = path.with_suffix(".partial")
+    frame.write_parquet(partial)
+    partial.replace(path)
+
+
+def merge_parts(parts: Sequence[Path], output_path: Path) -> int:
+    """Join Parquet files, keeping the last row for each company and period.
+
+    Only the columns that identify a row are held in memory together, so the
+    result can be larger than memory.
+    """
+    if not parts:
+        _write_whole(_concat([]), output_path)
+        return 0
+    keys = [
+        pl.scan_parquet(part)
+        .select(DEDUP_COLUMNS)
+        .with_columns(part=pl.lit(number, dtype=pl.UInt32))
+        .with_row_index("row")
+        for number, part in enumerate(parts)
+    ]
+    kept = (
+        pl.concat(keys)
+        .collect()
+        .unique(subset=DEDUP_COLUMNS, keep="last", maintain_order=True)
+        .select("part", "row")
+        .partition_by("part", as_dict=True, include_key=False)
+    )
+    schema = pl.DataFrame(schema=COMPANIES_HOUSE_SCHEMA).to_arrow().schema
+    partial = output_path.with_suffix(".partial")
+    total = 0
+    with pq.ParquetWriter(partial, schema, compression="zstd") as writer:
+        for number, part in enumerate(parts):
+            if (number,) not in kept:
+                continue
+            frame = pl.read_parquet(part)[kept[number,]["row"]]
+            writer.write_table(frame.to_arrow().cast(schema))
+            total += len(frame)
+    partial.replace(output_path)
+    logger.info("Wrote %d rows to %s", total, output_path)
+    return total
 
 
 def merge_and_write(
@@ -164,19 +362,16 @@ def get_ingested_zip_basenames(parquet_path: Path) -> frozenset[str]:
 
     Returns an empty frozenset if the file is missing, empty, or unreadable.
     """
-    from pathlib import Path as _Path
-
-    p = _Path(parquet_path)
-    if not p.exists():
+    if not parquet_path.exists():
         return frozenset()
     try:
         urls = (
-            pl.scan_parquet(p)
+            pl.scan_parquet(parquet_path)
             .select(pl.col("zip_url").drop_nulls())
             .collect()["zip_url"]
             .to_list()
         )
-        return frozenset(_Path(u).name for u in urls)
+        return frozenset(Path(u).name for u in urls)
     except Exception:
         logger.warning(
             "Could not read zip_url column from %s",
@@ -210,9 +405,7 @@ def ingest_from_archive_dir(
         Combined rows from all newly-processed ZIPs, or an empty
         schema-matching DataFrame if nothing new was found.
     """
-    from pathlib import Path as _Path
-
-    all_zips = sorted(_Path(archive_dir).glob("*.zip"))
+    all_zips = find_archives(Path(archive_dir))
     total = len(all_zips)
 
     if parquet_path is not None:
@@ -374,7 +567,6 @@ def check_company_in_zip(zip_path: Path, company_id: str) -> bool:
 
     Returns False on any error (corrupt archive, missing file, etc.).
     """
-    from pathlib import Path as _Path
 
     def _id_in_name(name: str, cid: str) -> bool:
         basename = name.rsplit("/", 1)[-1]
@@ -382,7 +574,7 @@ def check_company_in_zip(zip_path: Path, company_id: str) -> bool:
         return len(parts) >= 3 and parts[2] == cid
 
     try:
-        with zipfile.ZipFile(_Path(zip_path)) as zf:
+        with zipfile.ZipFile(Path(zip_path)) as zf:
             return any(_id_in_name(name, company_id) for name in zf.namelist())
     except Exception:
         logger.warning(

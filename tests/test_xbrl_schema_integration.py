@@ -1,11 +1,9 @@
 """Integration tests verifying real XBRL files parse into the expected schema.
 
 These tests use real XBRL filings extracted from Companies House bulk-download
-ZIPs (stored in tests/fixtures/) as fixtures, parsing them with the live
-stream_read_xbrl_zip library and asserting that the resulting DataFrame matches
-COMPANIES_HOUSE_SCHEMA — both structurally (column names, dtypes, order) and
-value-wise (field values agree with what the same file produced when it was
-ingested into the production parquet).
+ZIPs (stored in tests/fixtures/) as fixtures, and assert that the resulting
+DataFrame matches COMPANIES_HOUSE_SCHEMA — both structurally (column names,
+dtypes, order) and value-wise (field values agree with the filing itself).
 
 Fixtures
 --------
@@ -19,7 +17,7 @@ Prod224_9953_00003006_20090731.xml
     Extracted from: Accounts_Monthly_Data-April2010.zip
     Format: legacy UK-GAAP XML (pre-2014)
 
-These cover both XBRL format variants handled by stream_read_xbrl_zip.
+These cover both XBRL format variants.
 """
 
 from __future__ import annotations
@@ -220,10 +218,10 @@ class TestExelHTMLFixture:
         assert (exel_df["company_dormant"] == False).all()  # noqa: E712
 
     def test_employees(self, exel_df: pl.DataFrame):
-        """All rows carry the employee headcount (89)."""
+        """All rows carry this year's headcount (90), not last year's (89)."""
         non_null = exel_df["average_number_employees_during_period"].drop_nulls()
         assert len(non_null) > 0
-        assert (non_null == Decimal("89")).all()
+        assert (non_null == Decimal("90")).all()
 
     # --- Current year P&L row (period_start=2022-02-01, period_end=2023-01-31) ---
 

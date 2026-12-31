@@ -8,9 +8,10 @@ The `companies-house` package (`src/companies_house/`) is a standalone data inge
 src/companies_house/
 ├── __init__.py            # Public exports (CompanyFiling, schema, etc.)
 ├── schema.py              # Polars schema (39 cols) + CompanyFiling Pydantic model
-├── cli.py                 # Typer CLI: ingest, search, filings, fetch, report, migrate, db-query
+├── cli.py                 # Typer CLI: ingest, build-dataset, search, filings, fetch, report, migrate, db-query
 ├── ingest/                # Data ingestion pipelines
 │   ├── base.py            # IngestSource protocol
+│   ├── accounts.py        # Reads one set of accounts
 │   ├── xbrl.py            # Bulk XBRL ingestion (ZIP/stream)
 │   └── pdf.py             # PDF extraction (kreuzberg + litellm)
 ├── analysis/              # Financial analysis
@@ -50,13 +51,39 @@ Records are deduplicated on the composite key: `company_id`, `balance_sheet_date
 
 The primary ingestion path processes bulk ZIP archives from Companies House:
 
-1. ZIP files downloaded or streamed from Companies House
-2. `stream-read-xbrl` parses iXBRL into row dicts
+1. ZIP files downloaded from Companies House
+2. `ingest/accounts.py` reads each filing into rows, one for each period
 3. Rows cast to the Polars schema
 4. Deduplicated and merged with existing data
 5. Written to Parquet or upserted into DuckDB
 
 CLI: `companies-house ingest --zip-dir ./zips` or `companies-house ingest --db companies.duckdb`
+
+For the full archive, use `build-dataset`. It works from disk, uses most of the
+machine's cores, and picks up where it left off if stopped:
+
+```bash
+companies-house build-dataset ./monthly ./daily --output accounts.parquet
+```
+
+Companies House only keeps about a week of daily files, and the last month's file,
+so keep your own copies of the ZIPs.
+
+#### What the figures mean
+
+- Each figure in a filing has a date and may have *dimensions*, which say what part
+  of a total it is. Totals are only ever taken from figures with no dimensions, so
+  share capital is never mistaken for equity.
+- Figures are those of the company itself. Consolidated group figures are left out.
+- `tangible_fixed_assets` is total fixed assets where a filing gives it, and the
+  tangible part otherwise. Most small companies only report the total.
+- `shareholder_funds` falls back to net assets, which is the same amount.
+- `average_number_employees_during_period` is for the latest year, on every row.
+- Figures are kept as filed. Some filings have the wrong sign on a figure.
+
+Files made before this reader was added (by `stream-read-xbrl`) have wrong equity
+and mostly missing creditors for filings from 2017 on, and often last year's number
+of employees. Rebuild them from the ZIPs.
 
 ### PDF (Per-Company)
 
@@ -97,7 +124,7 @@ The package uses optional dependency groups to keep the core lightweight:
 
 | Extra | Packages | Purpose |
 |-------|----------|---------|
-| `xbrl` | `stream-read-xbrl` | Bulk XBRL ingestion |
+| `xbrl` | `lxml` | Bulk XBRL ingestion |
 | `pdf` | `kreuzberg` | PDF text extraction |
 | `llm` | `litellm` | LLM-based structured extraction |
 | `analysis` | `numpy`, `scipy` | Financial analysis and forecasting |

@@ -21,15 +21,15 @@ import zipfile
 from unittest.mock import MagicMock
 
 import pytest
-from stream_read_xbrl import _COLUMNS as LIB_COLUMNS
 
 from companies_house.cli import app
 from companies_house.ingest.xbrl import (
     _TailBuffer,
-    _zip_bytes_iter,
+    build_dataset,
     check_company_in_zip,
     deduplicate,
     fetch_zip_index,
+    find_archives,
     get_ingested_zip_basenames,
     infer_start_date,
     ingest_from_archive_dir,
@@ -110,49 +110,45 @@ def _make_df(rows: list[tuple]) -> pl.DataFrame:
     return pl.DataFrame(rows, orient="row", schema=COMPANIES_HOUSE_SCHEMA)
 
 
-@contextmanager
-def _mock_stream_read_xbrl_zip(rows: list[tuple]):
-    """Mock stream_read_xbrl_zip to yield known rows."""
+def _filing(shareholder_funds: int = 100, date: str = "2023-12-31") -> str:
+    """A minimal old-style filing that the real reader understands."""
+    return (
+        '<xbrl xmlns:pt="http://www.xbrl.org/uk/fr/gaap/pt/2004-12-01">'
+        f'<context id="c"><period><instant>{date}</instant></period></context>'
+        f'<pt:BalanceSheetDate contextRef="c">{date}</pt:BalanceSheetDate>'
+        f'<pt:ShareholderFunds contextRef="c">{shareholder_funds}</pt:ShareholderFunds>'
+        "</xbrl>"
+    )
 
-    @contextmanager
-    def fake_zip(zip_bytes_iter, zip_url=None):
-        yield (_COLUMNS, iter(rows))
 
-    with patch("companies_house.ingest.xbrl.stream_read_xbrl_zip", fake_zip):
-        yield
-
-
-@contextmanager
-def _mock_stream_read_xbrl_zip_error():
-    """Mock stream_read_xbrl_zip to raise an error."""
-
-    @contextmanager
-    def fake_zip(zip_bytes_iter, zip_url=None):
-        raise RuntimeError("Corrupt ZIP")
-        yield  # pragma: no cover
-
-    with patch("companies_house.ingest.xbrl.stream_read_xbrl_zip", fake_zip):
-        yield
+def _write_zip(path: Path, *companies: str, **filings: str) -> Path:
+    """Write a ZIP with a filing for each company, plus any given by name."""
+    with ZipFile(path, "w") as archive:
+        for company in companies:
+            archive.writestr(f"Prod224_0001_{company}_20231231.xml", _filing())
+        for name, content in filings.items():
+            archive.writestr(f"{name}.xml", content)
+    return path
 
 
 @contextmanager
-def _mock_stream_read_xbrl_sync(
-    rows: list[tuple], *, capture_kwargs: dict | None = None
-):
-    """Mock stream_read_xbrl_sync to yield known rows."""
+def _mock_official_files(tmp_path: Path, *days: str):
+    """Pretend that Companies House offers a daily file for each of *days*."""
+    downloaded: list[str] = []
 
-    @contextmanager
-    def fake_sync(**kwargs):
-        if capture_kwargs is not None:
-            capture_kwargs.update(kwargs)
+    def download(url: str) -> Path:
+        downloaded.append(url)
+        return _write_zip(tmp_path / f"download{len(downloaded)}.zip", "00000001")
 
-        def batches():
-            yield (datetime.date(2024, 1, 1), datetime.date(2024, 1, 31)), iter(rows)
-
-        yield (_COLUMNS, batches())
-
-    with patch("companies_house.ingest.xbrl.stream_read_xbrl_sync", fake_sync):
-        yield
+    files = [
+        (datetime.date.fromisoformat(day), f"https://ch.test/Accounts_Bulk_Data-{day}")
+        for day in days
+    ]
+    with (
+        patch("companies_house.ingest.xbrl.accounts_files", return_value=files),
+        patch("companies_house.ingest.xbrl.download_accounts_file", download),
+    ):
+        yield downloaded
 
 
 # ---------------------------------------------------------------------------
@@ -163,10 +159,6 @@ def _mock_stream_read_xbrl_sync(
 class TestSchema:
     def test_column_count(self):
         assert len(COMPANIES_HOUSE_SCHEMA) == 39
-
-    def test_column_names_match(self):
-
-        assert tuple(COMPANIES_HOUSE_SCHEMA.keys()) == LIB_COLUMNS
 
     def test_date_columns_are_date_type(self):
         for col in ("date", "balance_sheet_date", "period_start", "period_end"):
@@ -225,6 +217,15 @@ class TestInferStartDate:
         df.write_parquet(path)
         assert infer_start_date(path) == datetime.date(2024, 6, 15)
 
+    def test_prefers_publication_date(self, tmp_path: Path):
+        names = [
+            "/archive/Accounts_Monthly_Data-November2023.zip",
+            "https://ch.test/Accounts_Bulk_Data-2023-12-05.zip",
+        ]
+        path = tmp_path / "data.parquet"
+        _make_df([_make_row(zip_url=name) for name in names]).write_parquet(path)
+        assert infer_start_date(path) == datetime.date(2023, 12, 5)
+
     def test_missing_file_returns_none(self, tmp_path: Path):
         assert infer_start_date(tmp_path / "nonexistent.parquet") is None
 
@@ -236,17 +237,25 @@ class TestInferStartDate:
 
 
 # ---------------------------------------------------------------------------
-# TestZipBytesIter
+# TestFindArchives
 # ---------------------------------------------------------------------------
 
 
-class TestZipBytesIter:
-    def test_reads_file_in_chunks(self, tmp_path: Path):
-        content = b"x" * 200_000
-        path = tmp_path / "test.zip"
-        path.write_bytes(content)
-        result = b"".join(_zip_bytes_iter(path))
-        assert result == content
+class TestFindArchives:
+    def test_ordered_by_publication(self, tmp_path: Path):
+        monthly, daily = tmp_path / "monthly", tmp_path / "daily"
+        expected = [
+            monthly / "Accounts_Monthly_Data-JanToDec2008.zip",
+            monthly / "Accounts_Monthly_Data-April2010.zip",
+            monthly / "Accounts_Monthly_Data-July2023 .zip",
+            monthly / "Accounts_Monthly_Data-November2023.zip",
+            daily / "Accounts_Bulk_Data-2023-12-01.zip",
+            daily / "Accounts_Bulk_Data-2024-01-03.zip",
+        ]
+        for path in reversed(expected):
+            path.parent.mkdir(exist_ok=True)
+            path.touch()
+        assert find_archives(daily, monthly) == expected
 
 
 # ---------------------------------------------------------------------------
@@ -256,28 +265,106 @@ class TestZipBytesIter:
 
 class TestIngestFromZips:
     def test_processes_zip_files(self, tmp_path: Path):
-        # Create a dummy zip file (content doesn't matter since we mock)
-        zip_path = tmp_path / "test.zip"
-        with ZipFile(zip_path, "w") as zf:
-            zf.writestr("dummy.txt", "dummy")
-
-        rows = [_make_row(company_id="A"), _make_row(company_id="B")]
-        with _mock_stream_read_xbrl_zip(rows):
-            result = ingest_from_zips([zip_path])
-        assert len(result) == 2
+        zip_path = _write_zip(tmp_path / "test.zip", "A", "B")
+        result = ingest_from_zips([zip_path])
+        assert result["company_id"].to_list() == ["A", "B"]
+        assert result["shareholder_funds"].to_list() == [100, 100]
+        assert set(result["zip_url"]) == {str(zip_path)}
+        assert result.schema == COMPANIES_HOUSE_SCHEMA
 
     def test_corrupt_zip_skipped(self, tmp_path: Path):
-        zip_path = tmp_path / "bad.zip"
-        zip_path.write_bytes(b"not a zip")
-        with _mock_stream_read_xbrl_zip_error():
-            result = ingest_from_zips([zip_path])
-        assert len(result) == 0
-        assert result.schema == COMPANIES_HOUSE_SCHEMA
+        bad = tmp_path / "bad.zip"
+        bad.write_bytes(b"not a zip")
+        good = _write_zip(tmp_path / "good.zip", "A")
+        assert len(ingest_from_zips([bad, good])) == 1
+        assert ingest_from_zips([bad]).schema == COMPANIES_HOUSE_SCHEMA
+
+    def test_damaged_member_skipped(self, tmp_path: Path):
+        zip_path = _write_zip(tmp_path / "test.zip", "A", "B")
+        content = zip_path.read_bytes()
+        zip_path.write_bytes(content.replace(b">100<", b">999<", 1))
+        assert ingest_from_zips([zip_path])["company_id"].to_list() == ["B"]
+
+    def test_other_files_ignored(self, tmp_path: Path):
+        zip_path = _write_zip(tmp_path / "test.zip", "A", readme="hello")
+        assert len(ingest_from_zips([zip_path])) == 1
 
     def test_empty_list_returns_empty_df(self):
         result = ingest_from_zips([])
         assert len(result) == 0
         assert result.schema == COMPANIES_HOUSE_SCHEMA
+
+    def test_same_rows_from_several_processes(self, tmp_path: Path):
+        paths = [
+            _write_zip(tmp_path / f"{n}.zip", *(f"{n}{i}" for i in range(25)))
+            for n in range(3)
+        ]
+        with patch("companies_house.ingest.xbrl._BATCH_SIZE", 10):
+            several = ingest_from_zips(paths, workers=2)
+        assert several.equals(ingest_from_zips(paths, workers=1))
+        assert len(several) == 75
+
+
+# ---------------------------------------------------------------------------
+# TestBuildDataset
+# ---------------------------------------------------------------------------
+
+
+class TestBuildDataset:
+    def test_later_filing_wins(self, tmp_path: Path):
+        name = "Prod224_0001_A_20231231"
+        first = _write_zip(tmp_path / "1.zip", "B", **{name: _filing(1)})
+        second = _write_zip(tmp_path / "2.zip", **{name: _filing(2)})
+        output = tmp_path / "out.parquet"
+        assert build_dataset([first, second], output, tmp_path / "parts") == 2
+        result = pl.read_parquet(output)
+        assert result.schema == COMPANIES_HOUSE_SCHEMA
+        funds = dict(result.select("company_id", "shareholder_funds").iter_rows())
+        assert funds == {"A": 2, "B": 100}
+
+    def test_revised_filing_wins(self, tmp_path: Path):
+        name = "Prod223_0001_A_20231231"
+        revised = f"{name}_revised_20240102030405"
+        zip_path = _write_zip(
+            tmp_path / "1.zip", **{revised: _filing(2), name: _filing(1)}
+        )
+        output = tmp_path / "out.parquet"
+        build_dataset([zip_path], output, tmp_path / "parts")
+        assert pl.read_parquet(output)["shareholder_funds"].to_list() == [2]
+
+    def test_only_reads_new_archives(self, tmp_path: Path):
+        output, parts = tmp_path / "out.parquet", tmp_path / "parts"
+        first = _write_zip(tmp_path / "1.zip", "A")
+        build_dataset([first], output, parts)
+        first.write_bytes(b"would fail if read again")
+        second = _write_zip(tmp_path / "2.zip", "B")
+        assert build_dataset([first, second], output, parts) == 2
+
+    def test_same_name_twice_is_an_error(self, tmp_path: Path):
+        (tmp_path / "other").mkdir()
+        paths = [_write_zip(tmp_path / d / "1.zip", "A") for d in (".", "other")]
+        with pytest.raises(ValueError, match="same file name"):
+            build_dataset(paths, tmp_path / "out.parquet", tmp_path / "parts")
+
+    def test_nothing_readable(self, tmp_path: Path):
+        bad = tmp_path / "bad.zip"
+        bad.write_bytes(b"not a zip")
+        output = tmp_path / "out.parquet"
+        assert build_dataset([bad], output, tmp_path / "parts") == 0
+        assert pl.read_parquet(output).schema == COMPANIES_HOUSE_SCHEMA
+
+    def test_command(self, tmp_path: Path):
+        _write_zip(tmp_path / "1.zip", "A")
+        output = tmp_path / "out.parquet"
+        result = runner.invoke(app, ["build-dataset", str(tmp_path), "-o", str(output)])
+        assert result.exit_code == 0, result.output
+        assert "Done. 1 rows" in result.stdout
+
+    def test_command_without_archives(self, tmp_path: Path):
+        output = str(tmp_path / "out.parquet")
+        for directory in (tmp_path, tmp_path / "missing"):
+            result = runner.invoke(app, ["build-dataset", str(directory), "-o", output])
+            assert result.exit_code == 1
 
 
 # ---------------------------------------------------------------------------
@@ -286,27 +373,21 @@ class TestIngestFromZips:
 
 
 class TestIngestFromStream:
-    def test_rows_collected(self):
-        rows = [_make_row(company_id="X"), _make_row(company_id="Y")]
-        with _mock_stream_read_xbrl_sync(rows):
+    def test_reads_every_file(self, tmp_path: Path):
+        with _mock_official_files(tmp_path, "2026-12-29", "2026-12-30") as downloaded:
             result = ingest_from_stream()
-        assert len(result) == 2
+        assert result["zip_url"].to_list() == downloaded
+        assert len(downloaded) == 2
 
-    def test_start_date_forwarded(self):
-        captured: dict = {}
-        rows = [_make_row()]
-        with _mock_stream_read_xbrl_sync(rows, capture_kwargs=captured):
-            ingest_from_stream(start_date=datetime.date(2024, 6, 1))
-        assert captured["ingest_data_after_date"] == datetime.date(2024, 6, 1)
+    def test_only_after_start_date(self, tmp_path: Path):
+        with _mock_official_files(tmp_path, "2026-12-29", "2026-12-30") as downloaded:
+            ingest_from_stream(start_date=datetime.date(2026, 12, 29))
+        assert [url[-10:] for url in downloaded] == ["2026-12-30"]
 
-    def test_no_start_date_uses_min(self):
-        captured: dict = {}
-        rows = [_make_row()]
-        with _mock_stream_read_xbrl_sync(rows, capture_kwargs=captured):
-            ingest_from_stream(start_date=None)
-        assert captured["ingest_data_after_date"] == datetime.date(
-            datetime.MINYEAR, 1, 1
-        )
+    def test_downloads_removed(self, tmp_path: Path):
+        with _mock_official_files(tmp_path, "2026-12-30"):
+            ingest_from_stream()
+        assert list(tmp_path.iterdir()) == []
 
 
 # ---------------------------------------------------------------------------
@@ -350,24 +431,19 @@ class TestMergeAndWrite:
 
 class TestCLIIngest:
     def test_zip_mode(self, tmp_path: Path):
-        zip_path = tmp_path / "data.zip"
-        with ZipFile(zip_path, "w") as zf:
-            zf.writestr("dummy.txt", "dummy")
+        _write_zip(tmp_path / "data.zip", "A")
         output = tmp_path / "out.parquet"
 
-        rows = [_make_row()]
-        with _mock_stream_read_xbrl_zip(rows):
-            result = runner.invoke(
-                app,
-                ["ingest", "-z", str(tmp_path), "-o", str(output)],
-            )
+        result = runner.invoke(
+            app,
+            ["ingest", "-z", str(tmp_path), "-o", str(output)],
+        )
         assert result.exit_code == 0, result.stdout
         assert "Done" in result.stdout
 
     def test_stream_mode(self, tmp_path: Path):
         output = tmp_path / "out.parquet"
-        rows = [_make_row()]
-        with _mock_stream_read_xbrl_sync(rows):
+        with _mock_official_files(tmp_path, "2026-12-30"):
             result = runner.invoke(
                 app,
                 ["ingest", "-o", str(output)],
@@ -384,15 +460,13 @@ class TestCLIIngest:
 
     def test_explicit_start_date(self, tmp_path: Path):
         output = tmp_path / "out.parquet"
-        captured: dict = {}
-        rows = [_make_row()]
-        with _mock_stream_read_xbrl_sync(rows, capture_kwargs=captured):
+        with _mock_official_files(tmp_path, "2024-06-01", "2024-06-02") as downloaded:
             result = runner.invoke(
                 app,
                 ["ingest", "-o", str(output), "-s", "2024-06-01"],
             )
         assert result.exit_code == 0, result.stdout
-        assert captured["ingest_data_after_date"] == datetime.date(2024, 6, 1)
+        assert [url[-10:] for url in downloaded] == ["2024-06-02"]
 
     def test_help(self):
         result = runner.invoke(app, ["ingest", "--help"], color=False)
@@ -403,42 +477,33 @@ class TestCLIIngest:
 
     def test_archive_dir_incremental(self, tmp_path: Path):
         """--archive-dir skips ZIPs already in parquet by default."""
-        zip_path = tmp_path / "data.zip"
-        with ZipFile(zip_path, "w") as zf:
-            zf.writestr("dummy.txt", "dummy")
+        _write_zip(tmp_path / "data.zip", "A")
         output = tmp_path / "out.parquet"
 
         # First ingest to populate parquet with zip_url referencing data.zip
-        rows = [_make_row(zip_url=str(zip_path))]
-        with _mock_stream_read_xbrl_zip(rows):
-            result = runner.invoke(
-                app,
-                ["ingest", "-a", str(tmp_path), "-o", str(output)],
-            )
+        result = runner.invoke(
+            app,
+            ["ingest", "-a", str(tmp_path), "-o", str(output)],
+        )
         assert result.exit_code == 0, result.stdout
 
         # Second run: data.zip already in parquet → nothing new
-        with _mock_stream_read_xbrl_zip(rows):
-            result2 = runner.invoke(
-                app,
-                ["ingest", "-a", str(tmp_path), "-o", str(output)],
-            )
+        result2 = runner.invoke(
+            app,
+            ["ingest", "-a", str(tmp_path), "-o", str(output)],
+        )
         assert result2.exit_code == 0, result2.stdout
         assert "Nothing new" in result2.stdout
 
     def test_archive_dir_no_incremental(self, tmp_path: Path):
         """--no-incremental re-processes all ZIPs even if already in parquet."""
-        zip_path = tmp_path / "data.zip"
-        with ZipFile(zip_path, "w") as zf:
-            zf.writestr("dummy.txt", "dummy")
+        _write_zip(tmp_path / "data.zip", "A")
         output = tmp_path / "out.parquet"
 
-        rows = [_make_row()]
-        with _mock_stream_read_xbrl_zip(rows):
-            result = runner.invoke(
-                app,
-                ["ingest", "-a", str(tmp_path), "-o", str(output), "--no-incremental"],
-            )
+        result = runner.invoke(
+            app,
+            ["ingest", "-a", str(tmp_path), "-o", str(output), "--no-incremental"],
+        )
         assert result.exit_code == 0, result.stdout
         assert "Done" in result.stdout
 
@@ -484,29 +549,20 @@ class TestGetIngestedZipBasenames:
 
 class TestIngestFromArchiveDir:
     def test_ingests_all_zips_without_parquet(self, tmp_path: Path):
-
-        zip_path = tmp_path / "data.zip"
-        with ZipFile(zip_path, "w") as zf:
-            zf.writestr("dummy.txt", "dummy")
-
-        rows = [_make_row(company_id="A"), _make_row(company_id="B")]
-        with _mock_stream_read_xbrl_zip(rows):
-            result = ingest_from_archive_dir(tmp_path)
+        _write_zip(tmp_path / "data.zip", "A", "B")
+        result = ingest_from_archive_dir(tmp_path)
         assert len(result) == 2
 
     def test_skips_already_ingested_zips(self, tmp_path: Path):
 
-        zip_path = tmp_path / "data.zip"
-        with ZipFile(zip_path, "w") as zf:
-            zf.writestr("dummy.txt", "dummy")
+        zip_path = _write_zip(tmp_path / "data.zip", "A")
 
         # Write parquet that already references data.zip
         rows = [_make_row(zip_url=str(zip_path))]
         parquet_path = tmp_path / "out.parquet"
         _make_df(rows).write_parquet(parquet_path)
 
-        with _mock_stream_read_xbrl_zip(rows):
-            result = ingest_from_archive_dir(tmp_path, parquet_path=parquet_path)
+        result = ingest_from_archive_dir(tmp_path, parquet_path=parquet_path)
         assert result.is_empty()
 
     def test_empty_directory_returns_empty(self, tmp_path: Path):

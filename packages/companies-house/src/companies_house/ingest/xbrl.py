@@ -158,7 +158,7 @@ def iter_archives(
         workers: Processes to use. Defaults to the number of cores, less two.
     """
     if workers is None:
-        workers = max(1, (os.process_cpu_count() or 1) - 2)
+        workers = max(1, (os.cpu_count() or 1) - 2)
 
     def batches() -> Iterator[tuple[Path, list[tuple[str, ...]]]]:
         for zip_path in zip_paths:
@@ -167,7 +167,7 @@ def iter_archives(
             except (zipfile.BadZipFile, OSError):
                 logger.warning("Skipping unreadable ZIP: %s", zip_path, exc_info=True)
                 continue
-            yield zip_path, list(batched(names, _BATCH_SIZE, strict=False))
+            yield zip_path, list(batched(names, _BATCH_SIZE))
 
     pool: ProcessPoolExecutor | None = None
     # Archives being read. Looking ahead keeps every process busy while the

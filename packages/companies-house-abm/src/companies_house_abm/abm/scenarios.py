@@ -61,6 +61,8 @@ class HistoricalScenario:
         regulatory_events: Dated regulatory/policy changes, sorted by period.
         actual_hpi: Actual UK average house prices per quarter (for validation).
         actual_transactions: Actual residential transactions per quarter.
+        data_quality: Where each input series came from: ``"live"``,
+            ``"derived"`` or ``"fallback"`` (stored values).
     """
 
     name: str
@@ -73,6 +75,7 @@ class HistoricalScenario:
     regulatory_events: list[RegulatoryEvent] = field(default_factory=list)
     actual_hpi: list[float] = field(default_factory=list)
     actual_transactions: list[int] = field(default_factory=list)
+    data_quality: dict[str, str] = field(default_factory=dict)
 
     @property
     def quarter_labels(self) -> list[str]:

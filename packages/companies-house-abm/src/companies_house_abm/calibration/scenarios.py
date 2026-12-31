@@ -20,14 +20,7 @@ import logging
 from typing import Any
 
 from companies_house_abm.abm.scenarios import HistoricalScenario, RegulatoryEvent
-from uk_data.adapters.historical_quarterly import (
-    QUARTERS,
-    fetch_bank_rate_quarterly,
-    fetch_earnings_index_quarterly,
-    fetch_hpi_quarterly,
-    fetch_mortgage_rate_quarterly,
-    fetch_transactions_quarterly,
-)
+from uk_data.adapters.historical_quarterly import fetch_history
 
 logger = logging.getLogger(__name__)
 
@@ -75,33 +68,30 @@ def build_uk_2013_2024() -> HistoricalScenario:
     """
     start = "2013Q1"
     end = "2024Q4"
-    start_idx = QUARTERS.index(start)
-    end_idx = QUARTERS.index(end)
-    quarter_labels = QUARTERS[start_idx : end_idx + 1]
+    quarter_labels = [f"{y}Q{q}" for y in range(2013, 2025) for q in range(1, 5)]
     n_periods = len(quarter_labels)
 
-    # Fetch time series
-    hpi_data = fetch_hpi_quarterly(start, end)
-    bank_rate_data = fetch_bank_rate_quarterly(start, end)
-    mortgage_rate_data = fetch_mortgage_rate_quarterly(start, end)
-    earnings_data = fetch_earnings_index_quarterly(start, end)
-    txn_data = fetch_transactions_quarterly(start, end)
+    history = {
+        key: fetch_history(key, start, end)
+        for key in (
+            "hpi",
+            "bank_rate",
+            "mortgage_rate",
+            "earnings_index",
+            "transactions",
+        )
+    }
+    values = {
+        key: _series_to_values(series.rows, quarter_labels)
+        for key, series in history.items()
+    }
 
-    # Align to quarter labels
-    hpi_values = _series_to_values(hpi_data, quarter_labels)
+    hpi_values = values["hpi"]
     # Convert Bank Rate and mortgage rates from percentage to decimal fraction
-    bank_rate_pct = _series_to_values(bank_rate_data, quarter_labels)
-    bank_rate_path = [r / 100.0 for r in bank_rate_pct]
-    mortgage_rate_pct = _series_to_values(mortgage_rate_data, quarter_labels)
-    mortgage_rate_path = [r / 100.0 for r in mortgage_rate_pct]
-
-    earnings_levels = _series_to_values(earnings_data, quarter_labels)
-    income_growth_path = _compute_growth_rates(earnings_levels)
-
-    txn_values = _series_to_values(txn_data, quarter_labels)
-    actual_transactions = [int(v) for v in txn_values]
-
-    initial_price = hpi_values[0] if hpi_values else 167_000.0
+    bank_rate_path = [r / 100.0 for r in values["bank_rate"]]
+    mortgage_rate_path = [r / 100.0 for r in values["mortgage_rate"]]
+    income_growth_path = _compute_growth_rates(values["earnings_index"])
+    actual_transactions = [int(v) for v in values["transactions"]]
 
     # ---------------------------------------------------------------
     # Regulatory event timeline
@@ -202,11 +192,12 @@ def build_uk_2013_2024() -> HistoricalScenario:
         name="uk_2013_2024",
         start_quarter=start,
         n_periods=n_periods,
-        initial_average_price=initial_price,
+        initial_average_price=hpi_values[0],
         bank_rate_path=bank_rate_path,
         mortgage_rate_path=mortgage_rate_path,
         income_growth_path=income_growth_path,
         regulatory_events=regulatory_events,
         actual_hpi=hpi_values,
         actual_transactions=actual_transactions,
+        data_quality={key: series.quality for key, series in history.items()},
     )

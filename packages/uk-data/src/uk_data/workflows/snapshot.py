@@ -7,7 +7,7 @@ from dataclasses import asdict
 from typing import TYPE_CHECKING
 
 from uk_data.adapters.companies_house import fetch_sic_codes
-from uk_data.adapters.historical_quarterly import fetch_all_historical
+from uk_data.adapters.historical_quarterly import _REGISTRY, fetch_history
 from uk_data.adapters.hmrc import (
     effective_tax_wedge,
     get_corporation_tax_rate,
@@ -115,13 +115,16 @@ def save_sic(output: Path) -> list[str]:
 
 def save_historical(output: Path) -> list[str]:
     """Save the quarterly housing and rate history."""
-    series = fetch_all_historical()
-    _write_json(output / "historical_quarterly.json", series)
-    quarters = len(next(iter(series.values()), []))
-    return [
-        f"Historical data: {len(series)} series, {quarters} quarters"
-        " -> historical_quarterly.json"
-    ]
+    history = {key: fetch_history(key) for key in _REGISTRY}
+    _write_json(
+        output / "historical_quarterly.json",
+        {key: series.rows for key, series in history.items()},
+    )
+    lines = [f"Historical data: {len(history)} series -> historical_quarterly.json"]
+    stored = [key for key, series in history.items() if series.quality == "fallback"]
+    if stored:
+        lines.append(f"Warning: stored values used for {', '.join(stored)}")
+    return lines
 
 
 def save_land_registry(output: Path) -> list[str]:

@@ -141,7 +141,7 @@ class TestBuildUk2013_2024:
 
         scenario = build_uk_2013_2024()
         assert len(scenario.actual_hpi) == 48
-        assert scenario.actual_hpi[0] == pytest.approx(167_000, rel=0.05)
+        assert scenario.actual_hpi[0] == pytest.approx(155_385, rel=0.01)
 
     def test_regulatory_events(self):
 
@@ -156,7 +156,7 @@ class TestBuildUk2013_2024:
     def test_initial_average_price(self):
 
         scenario = build_uk_2013_2024()
-        assert scenario.initial_average_price == pytest.approx(167_000, rel=0.05)
+        assert scenario.initial_average_price == pytest.approx(155_385, rel=0.01)
 
 
 class TestSeriesHelpers:

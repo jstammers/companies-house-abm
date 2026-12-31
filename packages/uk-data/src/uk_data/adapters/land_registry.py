@@ -94,22 +94,39 @@ _DURATION_MAP = {
     "U": "Unknown",
 }
 
-# Fallback values (2024 Q3, ONS UK HPI)
-_FALLBACK_PRICES: dict[str, float] = {
-    "london": 523_000.0,
-    "south_east": 380_000.0,
-    "east": 320_000.0,
-    "south_west": 305_000.0,
-    "west_midlands": 235_000.0,
-    "east_midlands": 230_000.0,
-    "north_west": 205_000.0,
-    "north_east": 155_000.0,
-    "yorkshire": 195_000.0,
-    "scotland": 185_000.0,
-    "wales": 195_000.0,
+# Region names used here -> Land Registry region identifiers
+_REGIONS = {
+    "london": "london",
+    "south_east": "south-east",
+    "east": "east-of-england",
+    "south_west": "south-west",
+    "west_midlands": "west-midlands-region",
+    "east_midlands": "east-midlands",
+    "north_west": "north-west",
+    "north_east": "north-east",
+    "yorkshire": "yorkshire-and-the-humber",
+    "scotland": "scotland",
+    "wales": "wales",
+    "northern_ireland": "northern-ireland",
 }
 
-_FALLBACK_UK_AVERAGE = 285_000.0
+# Average prices in September 2026 (UK HPI), used when the service is unavailable
+_FALLBACK_PRICES: dict[str, float] = {
+    "london": 545_815.0,
+    "south_east": 380_331.0,
+    "east": 339_509.0,
+    "south_west": 301_785.0,
+    "west_midlands": 251_525.0,
+    "east_midlands": 243_778.0,
+    "north_west": 221_255.0,
+    "north_east": 167_213.0,
+    "yorkshire": 211_437.0,
+    "scotland": 198_108.0,
+    "wales": 215_278.0,
+    "northern_ireland": 207_272.0,
+}
+
+_FALLBACK_UK_AVERAGE = 273_367.0
 
 
 def _download_file(url: str, destination: Path, *, timeout: int = 600) -> Path:
@@ -448,47 +465,48 @@ def fetch_uk_hpi_history(
     )
 
 
+def _latest_average_prices(regions: list[str]) -> dict[str, float]:
+    """Return the most recent average price for each Land Registry region."""
+    uris = " ".join(
+        f"<http://landregistry.data.gov.uk/id/region/{region}>" for region in regions
+    )
+    query = f"""
+    PREFIX ukhpi: <http://landregistry.data.gov.uk/def/ukhpi/>
+
+    SELECT ?region ?price WHERE {{
+        VALUES ?region {{ {uris} }}
+        ?obs ukhpi:refRegion ?region ;
+             ukhpi:refMonth ?period ;
+             ukhpi:averagePrice ?price .
+    }}
+    ORDER BY DESC(?period)
+    LIMIT {3 * len(regions)}
+    """
+    url = f"{_SPARQL_ENDPOINT}?query={_encode_query(query)}&output=json"
+    prices: dict[str, float] = {}
+    for row in get_json(url, timeout=30)["results"]["bindings"]:
+        region = row["region"]["value"].rsplit("/", 1)[-1]
+        prices.setdefault(region, float(row["price"]["value"]))  # newest first
+    return prices
+
+
 def fetch_regional_prices() -> dict[str, float]:
-    """Fetch average house prices by UK region."""
+    """Fetch the latest average house price in each UK region."""
     try:
-        query = """
-        PREFIX ukhpi: <http://landregistry.data.gov.uk/def/ukhpi/>
-        PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
-
-        SELECT ?region ?price WHERE {
-            ?obs ukhpi:refRegion ?regionUri ;
-                 ukhpi:averagePrice ?price ;
-                 ukhpi:refPeriod ?period .
-            ?regionUri rdfs:label ?region .
-        }
-        ORDER BY DESC(?period)
-        LIMIT 20
-        """
-        url = f"{_SPARQL_ENDPOINT}?query={_encode_query(query)}&output=json"
-        data = get_json(url)
-        results = data.get("results", {}).get("bindings", [])
-        if results:
-            prices: dict[str, float] = {}
-            for row in results:
-                region = row.get("region", {}).get("value", "").lower()
-                price = float(row.get("price", {}).get("value", 0))
-                if region and price > 0 and region not in prices:
-                    prices[region] = price
-            if prices:
-                logger.info("Fetched %d regional prices from UK HPI", len(prices))
-                return prices
-    except Exception:
-        logger.warning("UK HPI API unavailable, using fallback prices")
-
-    return dict(_FALLBACK_PRICES)
+        latest = _latest_average_prices(list(_REGIONS.values()))
+        return {name: latest[region] for name, region in _REGIONS.items()}
+    except Exception as exc:
+        logger.warning("Using stored regional house prices: %s", exc)
+        return dict(_FALLBACK_PRICES)
 
 
 def fetch_uk_average_price() -> float:
-    """Fetch the current UK average house price."""
-    prices = fetch_regional_prices()
-    if prices:
-        return sum(prices.values()) / len(prices)
-    return _FALLBACK_UK_AVERAGE
+    """Fetch the latest UK average house price."""
+    try:
+        return _latest_average_prices(["united-kingdom"])["united-kingdom"]
+    except Exception as exc:
+        logger.warning("Using the stored UK average house price: %s", exc)
+        return _FALLBACK_UK_AVERAGE
 
 
 def fetch_price_by_type() -> dict[str, float]:

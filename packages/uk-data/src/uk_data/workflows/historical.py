@@ -12,7 +12,7 @@ from __future__ import annotations
 from uk_data.adapters.historical_quarterly import (
     _HISTORICAL_SERIES_IDS,
     _REGISTRY,
-    _observations,
+    fetch_history,
 )
 from uk_data.models import series_from_observations
 
@@ -32,6 +32,11 @@ class HistoricalAdapter:
     - ``"earnings_index"`` — Average Weekly Earnings index (index, quarterly).
     - ``"transactions"`` — Quarterly residential property transactions (count).
     - ``"mortgage_approvals"`` — Quarterly mortgage approvals for purchase (count).
+    - National accounts, prices and labour market series from the ONS, such as
+      ``"gdp_real"``, ``"cpi"`` and ``"unemployment"``. See
+      :meth:`available_series` for the full list.
+
+    ``metadata["source_quality"]`` is ``"live"``, ``"derived"`` or ``"fallback"``.
 
     Example::
 
@@ -58,7 +63,7 @@ class HistoricalAdapter:
                   :class:`~uk_data.models.TimeSeries` (defaults to
                   *series_id*).
                 - ``start`` — first quarter inclusive (default ``"2013Q1"``).
-                - ``end`` — last quarter inclusive (default ``"2024Q4"``).
+                - ``end`` — last quarter inclusive (default: the latest one).
 
         Returns:
             A :class:`~uk_data.models.TimeSeries` with quarterly frequency.
@@ -71,19 +76,19 @@ class HistoricalAdapter:
             raise ValueError(msg)
         concept = str(kwargs.get("concept", series_id.lower()))
         start = str(kwargs.get("start", "2013Q1"))
-        end = str(kwargs.get("end", "2024Q4"))
-        name, units, _ = _REGISTRY[series_id]
-        observations, quality = _observations(series_id, start, end)
+        end = kwargs.get("end")
+        spec = _REGISTRY[series_id]
+        history = fetch_history(series_id, start, None if end is None else str(end))
         return series_from_observations(
             series_id=concept,
-            name=name,
+            name=spec.name,
             frequency="Q",
-            units=units,
-            seasonal_adjustment="NSA",
+            units=spec.units,
+            seasonal_adjustment="SA" if spec.seasonally_adjusted else "NSA",
             geography="UK",
-            observations=observations,
+            observations=history.rows,
             source="historical",
             source_series_id=series_id,
             date_key="quarter",
-            metadata={"source_quality": quality},
+            metadata={"source_quality": history.quality},
         )

@@ -9,6 +9,7 @@ and excluded from the default test run; pass ``-m integration`` to execute them:
 
 from __future__ import annotations
 
+import urllib.error
 import urllib.request
 
 import pytest
@@ -19,7 +20,7 @@ from uk_data.utils.http import clear_cache
 
 pytestmark = pytest.mark.integration
 
-_ONS_URL = "https://api.ons.gov.uk/v1"
+_ONS_URL = "https://api.beta.ons.gov.uk/v1"
 _BOE_URL = "https://www.bankofengland.co.uk"
 _LAND_REGISTRY_URL = "https://landregistry.data.gov.uk"
 _CH_API_URL = "https://api.companieshouse.gov.uk"
@@ -29,6 +30,8 @@ def _skip_if_cannot_reach(url: str) -> None:
     """Skip the calling test if *url* is not reachable within 5 s."""
     try:
         urllib.request.urlopen(url, timeout=5)
+    except urllib.error.HTTPError:
+        return  # the service answered, so it can be reached
     except Exception:
         pytest.skip(f"Network unavailable or {url} unreachable")
 

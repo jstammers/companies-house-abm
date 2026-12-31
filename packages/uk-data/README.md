@@ -162,6 +162,24 @@ from the default `make test` / CI run. Run them explicitly with
 | `COMPANIES_HOUSE_API_KEY` | API key for Companies House REST API (entity + event fetch) |
 | `EPC_API_USER` / `EPC_API_PASS` | Credentials for EPC Open Data API download |
 
+## Historical data
+
+`uk_data.adapters.historical_quarterly` provides quarterly UK history: house prices
+and sales, Bank Rate, mortgage rates, earnings, national accounts, prices and the
+labour market. `fetch_history(series, start, end)` returns the rows together with
+their quality:
+
+| Quality | Meaning |
+|---|---|
+| `live` | Downloaded from the publisher |
+| `derived` | Worked out from a related live series (Bank Rate, from the OECD overnight rate) |
+| `fallback` | Stored values, used when the source cannot be reached |
+
+The Bank of England refuses most automated requests, so the mortgage rate and
+mortgage approvals normally use stored values. These are approximate and end in
+2024Q4. Update the other stored values with
+`uv run python scripts/refresh_historical_data.py`.
+
 ## Data quality
 
 `TimeSeries.metadata["source_quality"]` indicates whether a series came

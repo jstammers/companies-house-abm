@@ -11,6 +11,8 @@ package = false
 # mkdocstrings-python rather than declared directly.
 constraint-dependencies = [
     "pymdown-extensions>=11.0.1",
+    # Without this, uv picks an old numba beta that claims to allow any numpy.
+    "numba>=0.68.1",
 ]
 
 [tool.uv.workspace]
@@ -45,6 +47,12 @@ docs = [
     "mkdocs>=1.6.0",
     "mkdocs-material>=9.7.7",
     "mkdocstrings-python>=2.0.1",
+]
+research = [
+    # Used only by notebooks/regional_investment.py
+    "arviz>=1.4.0",
+    "geopandas>=1.2.1",
+    "pymc>=6.5.1",
 ]
 
 # =============================================================================

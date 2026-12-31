@@ -232,3 +232,8 @@ numpy, scipy, matplotlib, pyyaml, marimo, fastapi, uvicorn, pydantic.
 ### Dev
 
 pytest, pytest-cov, ruff, ty, hatch, prek, pysentry-rs.
+
+### Research
+
+pymc, arviz and geopandas, in the `research` dependency group. Only
+`notebooks/regional_investment.py` uses them.

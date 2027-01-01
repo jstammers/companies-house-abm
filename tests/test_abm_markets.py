@@ -297,6 +297,18 @@ class TestLaborMarket:
         assert (shrinking.employees, failed.employees) == (6, 0)
         assert market.total_separations == 14
 
+    def test_all_firms_can_hire_when_workers_are_scarce(self):
+        model = _model(labor_market=LaborMarketConfig(separation_rate=0.0))
+        firms = [Firm(model, employees=10, wage_bill=10_000.0) for _ in range(4)]
+        for firm in firms:
+            firm.vacancies = 100
+        market = LaborMarket(model)
+        market.set_agents(firms, _make_households(200), np.random.default_rng(0))
+        market.clear()
+        hired = [firm.employees - 10 for firm in firms]
+        assert sum(hired) == market.total_matches < 150
+        assert min(hired) > 0.5 * max(hired)
+
     def test_no_vacancies_no_matches(self):
         firms = _make_firms(2)
         for f in firms:

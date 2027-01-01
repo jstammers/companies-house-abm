@@ -26,6 +26,11 @@ if TYPE_CHECKING:
     from companies_house_abm.abm.base import ConfiguredModel
 
 
+#: Most excess demand that a firm reacts to, compared with its stock. The firms of the
+#: whole economy never see as much. A sector with a handful of workers can.
+MAX_EXCESS_DEMAND = 2.0
+
+
 class GoodsMarket(BaseMarket[ModelConfig]):
     """The goods market.
 
@@ -106,7 +111,8 @@ class GoodsMarket(BaseMarket[ModelConfig]):
         # ---- matching ----
         prices = np.array([f.price for f in active_firms])
         stock = np.array([f.inventory for f in active_firms]) * prices
-        first_choice, sales = self._match(total_demand, prices, stock)
+        wishes = self._preferences(active_firms)
+        first_choice, sales = self._match(total_demand, wishes, stock)
         self.total_sales = float(sales.sum())
 
         for firm, wanted, available, sold in zip(
@@ -116,9 +122,10 @@ class GoodsMarket(BaseMarket[ModelConfig]):
             firm.inventory = max(firm.inventory - quantity_sold, 0.0)
             firm.turnover = float(sold)
 
-            # Firms adapt markup based on their excess demand signal
+            # Firms adapt their markup to the excess demand. It counts up to a limit,
+            # because next to an empty stock any demand is infinite.
             firm_excess = float((wanted - available) / max(available, 1e-9))
-            firm.adapt_markup(firm_excess, rng=rng)
+            firm.adapt_markup(min(firm_excess, MAX_EXCESS_DEMAND), rng=rng)
 
         self._refund_unmet(total_demand)
 
@@ -160,22 +167,32 @@ class GoodsMarket(BaseMarket[ModelConfig]):
         if self._government:
             self._government.expenditure *= 1.0 - unmet
 
+    def _preferences(self, firms: list[Firm]) -> np.ndarray:
+        """Return how much buyers want to spend at each firm, compared with the others.
+
+        All firms sell the same thing here, so buyers go to those that have a lot in
+        stock and ask less than others.
+        """
+        prices = np.array([firm.price for firm in firms])
+        stock = np.array([firm.inventory for firm in firms]) * prices
+        return (prices.max() - prices + 1e-9) * stock
+
     @staticmethod
     def _match(
-        demand: float, prices: np.ndarray, stock: np.ndarray
+        demand: float, preferences: np.ndarray, stock: np.ndarray
     ) -> tuple[np.ndarray, np.ndarray]:
         """Share *demand* out among firms.
 
         Args:
             demand: Money that buyers want to spend.
-            prices: Price of each firm.
+            preferences: How much of it they want to spend at each firm, in any unit.
             stock: Value of the goods that each firm has.
 
         Returns:
             The money that buyers first wanted to spend at each firm, and the money
             that they spent there in the end.
         """
-        weights = (prices.max() - prices + 1e-9) * stock
+        weights = preferences.astype(float)
         first_choice = np.zeros(len(stock))
         remaining = stock.copy()
         left = demand

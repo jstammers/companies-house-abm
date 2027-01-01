@@ -212,20 +212,20 @@ the settings above among the settings. See
 
 Average change in house prices compared with an unchanged economy, over 16 pairs of runs. The
 change comes after five years, and the mortgage rate is otherwise held at 3.5%. Differences
-of less than 2 points can be chance:
+of less than 3 points can be chance:
 
 | Change | After 1 year | After 3 years | After 7 years |
 |---|---:|---:|---:|
-| Mortgage rate 5% | −1% | −1% | −1% |
-| Mortgage rate 8% | −5% | −17% | −33% |
-| Loans up to 3 × income, not 4.5 | −3% | −7% | −11% |
-| Loans up to 75% of the value, not 90% | −2% | −3% | −5% |
-| Transaction costs 10%, not 5% | −1% | −1% | −1% |
-| Pay 10% higher | 0% | +3% | +7% |
+| Mortgage rate 5% | 0% | −1% | −2% |
+| Mortgage rate 8% | −5% | −16% | −34% |
+| Loans up to 3 × income, not 4.5 | −2% | −7% | −11% |
+| Loans up to 75% of the value, not 90% | −1% | −3% | −7% |
+| Transaction costs 10%, not 5% | 0% | −2% | −2% |
+| Pay 10% higher | 0% | +3% | +8% |
 
 People want to buy while owning costs less than renting. Rents rise with pay, so a mortgage
-rate of 5% puts few of them off, but one of 6.5% lowers prices by 17% after 7 years. If pay
-and rents do not rise (`pay_growth` of 0), 5% is enough to lower them by 13%.
+rate of 5% puts few of them off, but one of 6.5% lowers prices by 18% after 7 years. If pay
+and rents do not rise (`pay_growth` of 0), 5% is enough to lower them by 15%.
 
 ### Historical Simulation
 
@@ -235,17 +235,17 @@ Averages of 20 runs before the fixes and 32 now:
 
 | 2013–2024 | Before the fixes | Now | Actual |
 |---|---:|---:|---:|
-| Average price in 2024 ÷ 2013 | 0.98 | 1.51 | 1.63 |
+| Average price in 2024 ÷ 2013 | 0.98 | 1.52 | 1.63 |
 | Typical error in the price (RMSE) | 37% | 9% | |
 
-Single runs differ a lot: their typical error lies between 4% and 17%.
+Single runs differ a lot: their typical error lies between 2% and 18%.
 
 The run starts from the real price in 2013. No setting was fitted to the later ones, and
 the long-run rise follows from pay.
 
 **It gets the long-run rise right, but not the timing:**
 
-- Growth from year to year does not follow the real one (correlation 0.0). Real prices
+- Growth from year to year does not follow the real one (correlation −0.2). Real prices
   rose fastest in 2013–2016 and stalled in 2023. The simulated ones rise steadily.
 - Sales barely change. The real market had a rush in 2021, when stamp duty was cut, and a
   slump in 2023.

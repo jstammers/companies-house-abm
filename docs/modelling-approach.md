@@ -86,7 +86,7 @@ Matching occurs with frictions:
 
 1. **Layoffs** — firms lay off the workers they do not need, and failed firms all of them.
 2. **Exogenous separations** — each period a fraction of employed workers lose their jobs.
-3. **Vacancy posting** — firms post vacancies based on production plans.
+3. **Vacancy posting** — firms post vacancies based on production plans. Every vacancy has the same chance of being filled.
 4. **Job search** — unemployed households search with a configurable intensity.
 5. **Matching** — seekers are matched to vacancies with a probability controlled by matching efficiency.  Wages are a sticky blend of the firm's offered wage and the economy-wide average.
 
@@ -107,6 +107,30 @@ The housing market uses **bilateral matching with aspiration-level pricing** (Fa
 Properties are passive assets (not agents) with region, type, and price attributes.  Mortgages are shared reference objects between banks and households.
 
 See [Housing Market](housing-market.md) for full documentation.
+
+## One firm per sector
+
+`abm.sector_model` is the same economy with 13 firms, each a copy of a UK sector. Its runs
+differ less from each other, so small effects show with fewer of them. Three things differ:
+
+- **Size.** The sectors share the households out as they share UK jobs (Labour Force Survey,
+  2023), and the output as they share UK GDP (Blue Book, 2023). Everybody earns the same at
+  the start, so the margin of a sector is the output per job that is not pay. Farms make less
+  than that pay, and get a margin of 1%.
+- **Buyers** divide their spending among the sectors in fixed shares, whatever the prices.
+  They only go elsewhere when a sector is sold out.
+- **The start is in balance.** Households have the savings, and the government the budget,
+  with which they buy exactly what the firms make.
+
+In 20 runs of 20 years with 5,000 households, unemployment settles at 3%. Output falls by 4%
+in the first years and then stays level, and no sector fails. Sectors keep their share of
+sales, give or take a fifth in a single quarter.
+
+- Use 300 households or more. With 50, a sector can be a single worker, and output depends on
+  who finds a job.
+- A policy moves all sectors together, because buyers keep their shares and firms buy nothing
+  from each other. The model cannot say which sector gains or loses.
+- The [limits of the whole economy](uk-economy.md#why-not-the-earlier-model) apply here too.
 
 ## Within-Period Sequence
 

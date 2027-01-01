@@ -9,6 +9,7 @@ import pytest
 
 from companies_house_abm.abm.config import PERIODS_PER_YEAR, load_config
 from companies_house_abm.abm.model import Simulation
+from companies_house_abm.abm.sector_model import SectorSimulation
 from companies_house_abm.abm.timeline import Timeline
 
 
@@ -34,10 +35,13 @@ def _goods_sold(simulation: Simulation) -> float:
 
 
 @pytest.mark.parametrize("seed", [1, 2])
-def test_economy_is_stable_and_accounts_balance(seed: int) -> None:
+@pytest.mark.parametrize("economy", [Simulation, SectorSimulation])
+def test_economy_is_stable_and_accounts_balance(
+    economy: type[Simulation], seed: int
+) -> None:
     config = load_config()
     config = replace(config, simulation=replace(config.simulation, seed=seed))
-    simulation = Simulation(config)
+    simulation = economy(config)
     simulation.initialize_agents()
     start = sum(firm.output for firm in simulation.firms)
 

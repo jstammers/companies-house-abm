@@ -130,45 +130,38 @@ class LaborMarket(BaseMarket[ModelConfig]):
     def _match(self) -> int:
         """Match job-seekers to vacancies.
 
+        Every vacancy has the same chance of being filled. If firms hired one after
+        another, those at the back of the list would never find anyone when workers
+        are scarce.
+
         Returns:
             Number of new matches formed.
         """
         efficiency = self.config.labor_market.matching_efficiency
         stickiness = self.config.labor_market.wage_stickiness
 
-        # Collect firms with vacancies
-        hiring_firms = [f for f in self._firms if f.vacancies > 0 and not f.bankrupt]
-        # Collect searching households
+        vacancies = [
+            firm
+            for firm in self._firms
+            if not firm.bankrupt
+            for _ in range(firm.vacancies)
+        ]
         seekers = [h for h in self._households if h.is_searching(self._rng)]
-
-        if not hiring_firms or not seekers:
+        if not vacancies or not seekers:
             return 0
+        if self._rng is not None:
+            vacancies = [vacancies[i] for i in self._rng.permutation(len(vacancies))]
+            seekers = [h for h in seekers if self._rng.random() <= efficiency]
 
         matches = 0
-        seeker_idx = 0
-
-        for firm in hiring_firms:
-            while firm.vacancies > 0 and seeker_idx < len(seekers):
-                # Match probability determined by efficiency
-                if self._rng is not None and self._rng.random() > efficiency:
-                    seeker_idx += 1
-                    continue
-
-                hh = seekers[seeker_idx]
-                # Wage is sticky: blend firm's offered wage with market
-                offered_wage = firm.wage_rate
-                if self.average_wage > 0:
-                    wage = (
-                        stickiness * self.average_wage + (1 - stickiness) * offered_wage
-                    )
-                else:
-                    wage = offered_wage
-
-                firm.hire(1, wage)
-                hh.become_employed(str(firm.unique_id), wage)
-                matches += 1
-                seeker_idx += 1
-
+        for firm, hh in zip(vacancies, seekers, strict=False):
+            # Wage is sticky: blend firm's offered wage with market
+            wage = firm.wage_rate
+            if self.average_wage > 0:
+                wage = stickiness * self.average_wage + (1 - stickiness) * wage
+            firm.hire(1, wage)
+            hh.become_employed(str(firm.unique_id), wage)
+            matches += 1
         return matches
 
     def _update_statistics(self) -> None:

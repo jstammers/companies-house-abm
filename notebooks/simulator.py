@@ -174,7 +174,6 @@ class Model:
         settings: Its settings, or None if it reads its own.
         quarters: How long to run at first.
         measures: What to show.
-        broken: Whether its results are of no use yet.
     """
 
     about: str
@@ -183,7 +182,6 @@ class Model:
     settings: Any
     quarters: int
     measures: Mapping[str, Measure]
-    broken: bool = False
 
 
 @app.cell
@@ -258,15 +256,15 @@ def _():
         ),
         "One firm per sector": Model(
             about=(
-                "**This model does not work yet.** Its output falls by more than 99% "
-                "within five years, with or without a policy."
+                "The whole economy with 13 firms, each as large as a UK sector next to "
+                "the others. Buyers divide their spending among the sectors in fixed "
+                "shares. Output is steadier than with many firms."
             ),
             simulate=sector_model.simulate,
             start=sector_model.create_sector_representative_simulation,
             settings=None,
-            quarters=20,
+            quarters=40,
             measures=WHOLE,
-            broken=True,
         ),
     }
     return (MODELS,)
@@ -416,9 +414,7 @@ def _(chosen_length, chosen_levers, chosen_model, chosen_settings, economy, form
     mo.sidebar(
         [
             chosen_model,
-            mo.callout(mo.md(economy.about), "danger")
-            if economy.broken
-            else mo.md(economy.about),
+            mo.md(economy.about),
             chosen_length,
             chosen_levers,
             *([chosen_settings] if economy.settings is not None else []),

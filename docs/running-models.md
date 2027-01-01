@@ -103,7 +103,7 @@ Each has a function called `simulate`, which returns a result for each name:
 |---|---|---|:---:|
 | [Toy UK economy](uk-economy.md) | `abm.uk_economy` | `quarters` | yes |
 | [Whole economy](modelling-approach.md) | `abm.model` | `periods` | yes |
-| One firm per sector | `abm.sector_model` | `periods` | yes |
+| [One firm per sector](modelling-approach.md#one-firm-per-sector) | `abm.sector_model` | `periods` | yes |
 | [Housing history](housing-market.md) | `abm.historical_simulation` | set by the scenario | yes |
 | [Market crash](financial-market-crash.md) | `abm.financial_model` | `days` | yes |
 | [Farmer: savings](farmer-models.md) | `abm.farmer.imitation` | `steps` | |

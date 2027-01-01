@@ -314,74 +314,8 @@ class Simulation(ConfiguredModel[ModelConfig]):
         self.latest_record = PeriodRecord()
         self.datacollector = SimulationDataCollector()
 
-        # --- Firms ---
-        n_firms = min(cfg.firms.sample_size, 1000)  # cap for prototype
-        if n_firms > 0:
-            # Every firm gets one worker and the rest are shared out in proportion
-            # to the sizes drawn, so that there are as many jobs as households.
-            # More jobs than that would mean wages paid to workers who do not exist.
-            n_hh = min(cfg.households.count, 5000)
-            sectors, sizes, cash_per_employee = self._draw_firms(n_firms)
-            spare = max(n_hh - n_firms, 0)
-            employees = 1 + self.rng.multinomial(spare, sizes / sizes.sum())
-            pay = cfg.households.income_mean / PERIODS_PER_YEAR
-            wage_rates = self.rng.lognormal(np.log(pay), 0.3, size=n_firms)
-            # Calibrate turnover so the wage share is 35-70 % (UK SME range).
-            # Drawing turnover independently can produce wage_share > 200 %,
-            # causing immediate equity collapse and mass bankruptcy in period 1.
-            wage_bills = employees * wage_rates
-            wage_shares = np.clip(self.rng.normal(0.50, 0.10, size=n_firms), 0.35, 0.70)
-            turnover = wage_bills / wage_shares
-            # Capital set to ~2x quarterly turnover so the capacity constraint
-            # (capital x utilisation_target) does not bind in period 1 and
-            # prevent firms from producing enough to cover their wage bill.
-            capital = self.rng.lognormal(np.log(np.maximum(turnover * 2.0, 1.0)), 0.4)
-            cash = cash_per_employee * employees
-
-            self.firms = [
-                self._attach_model(
-                    Firm(
-                        self,
-                        sector=sectors[i],
-                        employees=int(employees[i]),
-                        wage_bill=float(wage_bills[i]),
-                        turnover=float(turnover[i]),
-                        capital=float(capital[i]),
-                        cash=float(cash[i]),
-                        debt=0.0,
-                        equity=float(capital[i] + cash[i]),
-                    )
-                )
-                for i in range(n_firms)
-            ]
-
-        # --- Households ---
-        n_hh = min(cfg.households.count, 5000)
-        if n_hh > 0:
-            incomes = self.rng.lognormal(
-                np.log(cfg.households.income_mean),
-                cfg.households.income_std / cfg.households.income_mean,
-                size=n_hh,
-            )
-            wealths = self.rng.pareto(cfg.households.wealth_shape, size=n_hh) * incomes
-            mpcs = np.clip(
-                self.rng.normal(
-                    cfg.households.mpc_mean, cfg.households.mpc_std, size=n_hh
-                ),
-                0.1,
-                0.99,
-            )
-            self.households = [
-                self._attach_model(
-                    Household(
-                        model=self,
-                        income=float(incomes[i] / 4),  # quarterly
-                        wealth=float(wealths[i]),
-                        mpc=float(mpcs[i]),
-                    )
-                )
-                for i in range(n_hh)
-            ]
+        self.firms = self._initial_firms()
+        self.households = self._initial_households()
 
         # --- Banks ---
         self.banks = [self._attach_model(Bank(self)) for _ in range(cfg.banks.count)]
@@ -401,6 +335,73 @@ class Simulation(ConfiguredModel[ModelConfig]):
         self.housing_market.set_agents(
             self.properties, self.households, self.banks, self.mortgages, rng=self.rng
         )
+
+    def _initial_firms(self) -> list[Firm]:
+        """Create firms with as many jobs as there are households.
+
+        More jobs than that would mean wages paid to workers who do not exist.
+        """
+        cfg = self.config
+        n_firms = cfg.firms.sample_size
+        if n_firms == 0:
+            return []
+        # Every firm gets one worker and the rest are shared out in proportion to
+        # the sizes drawn.
+        sectors, sizes, cash_per_employee = self._draw_firms(n_firms)
+        spare = max(cfg.households.count - n_firms, 0)
+        employees = 1 + self.rng.multinomial(spare, sizes / sizes.sum())
+        pay = cfg.households.income_mean / PERIODS_PER_YEAR
+        wage_rates = self.rng.lognormal(np.log(pay), 0.3, size=n_firms)
+        # Calibrate turnover so the wage share is 35-70 % (UK SME range).
+        # Drawing turnover independently can produce wage_share > 200 %,
+        # causing immediate equity collapse and mass bankruptcy in period 1.
+        wage_bills = employees * wage_rates
+        wage_shares = np.clip(self.rng.normal(0.50, 0.10, size=n_firms), 0.35, 0.70)
+        turnover = wage_bills / wage_shares
+        # Capital set to ~2x quarterly turnover so the capacity constraint
+        # (capital x utilisation_target) does not bind in period 1 and
+        # prevent firms from producing enough to cover their wage bill.
+        capital = self.rng.lognormal(np.log(np.maximum(turnover * 2.0, 1.0)), 0.4)
+        cash = cash_per_employee * employees
+
+        return [
+            self._attach_model(
+                Firm(
+                    self,
+                    sector=sectors[i],
+                    employees=int(employees[i]),
+                    wage_bill=float(wage_bills[i]),
+                    turnover=float(turnover[i]),
+                    capital=float(capital[i]),
+                    cash=float(cash[i]),
+                    debt=0.0,
+                    equity=float(capital[i] + cash[i]),
+                )
+            )
+            for i in range(n_firms)
+        ]
+
+    def _initial_households(self) -> list[Household]:
+        """Create households with their own wealth and wish to save."""
+        cfg = self.config.households
+        incomes = self.rng.lognormal(
+            np.log(cfg.income_mean), cfg.income_std / cfg.income_mean, size=cfg.count
+        )
+        wealths = self.rng.pareto(cfg.wealth_shape, size=cfg.count) * incomes
+        mpcs = np.clip(
+            self.rng.normal(cfg.mpc_mean, cfg.mpc_std, size=cfg.count), 0.1, 0.99
+        )
+        return [
+            self._attach_model(
+                Household(
+                    model=self,
+                    income=float(income / PERIODS_PER_YEAR),
+                    wealth=float(wealth),
+                    mpc=float(mpc),
+                )
+            )
+            for income, wealth, mpc in zip(incomes, wealths, mpcs, strict=True)
+        ]
 
     def _draw_firms(self, n: int) -> tuple[list[str], np.ndarray, np.ndarray]:
         """Draw the sector, size and cash per employee of *n* firms.

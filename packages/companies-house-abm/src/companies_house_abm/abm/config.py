@@ -64,7 +64,7 @@ class FirmConfig:
     over ``sectors``.
     """
 
-    sample_size: int = 50_000
+    sample_size: int = 1_000
     sampling_strategy: str = "stratified"
     sectors: tuple[str, ...] = (
         "agriculture",
@@ -106,7 +106,7 @@ class FirmBehaviorConfig:
 class HouseholdConfig:
     """Configuration for household agents."""
 
-    count: int = 10_000
+    count: int = 5_000
     income_distribution: str = "lognormal"
     income_mean: float = 35_000.0
     income_std: float = 15_000.0

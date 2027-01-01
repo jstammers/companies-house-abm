@@ -35,13 +35,39 @@ from companies_house_abm.reporting import Estimate
 NOTEBOOKS_DIR = Path(__file__).parent.parent / "notebooks"
 
 
-def _marimo_check(notebook: str) -> None:
-    """Fail if Marimo finds anything wrong with the structure of a notebook."""
-    command = [sys.executable, "-m", "marimo", "check", "--strict"]
-    result = subprocess.run(
-        [*command, str(NOTEBOOKS_DIR / notebook)], capture_output=True, text=True
-    )
+def _load(notebook: str):
+    """Import a notebook and return its app."""
+    path = NOTEBOOKS_DIR / f"{notebook}.py"
+    spec = importlib.util.spec_from_file_location(f"_{notebook}_nb", path)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)  # type: ignore[union-attr]
+    return module.app
+
+
+def test_marimo_finds_nothing_wrong() -> None:
+    notebooks = [str(path) for path in sorted(NOTEBOOKS_DIR.glob("*.py"))]
+    command = [sys.executable, "-m", "marimo", "check", "--strict", *notebooks]
+    result = subprocess.run(command, capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    "notebook",
+    [
+        "bank_agent",
+        "ecosystem",
+        "firm_agent",
+        "household_agent",
+        "housing_market",
+        "policy_agents",
+    ],
+)
+def test_notebook_runs(notebook: str) -> None:
+    """The other notebooks need data, or have tests of their own below."""
+    matplotlib.use("Agg")
+    _load(notebook).run()
+    plt.close("all")
 
 
 class TestHistoricalSimulationNotebook:
@@ -165,13 +191,6 @@ class TestHistoricalSimulationNotebook:
         plt.close(fig)  # prevent display in CI
 
 
-class TestRegionalInvestmentNotebook:
-    """Check regional_investment.py without running its downloads or sampling."""
-
-    def test_notebook_passes_marimo_check(self):
-        _marimo_check("regional_investment.py")
-
-
 @pytest.fixture(scope="module")
 def simulator():
     """The simulator as a module, for the functions in it."""
@@ -217,9 +236,6 @@ MODELS = ("Toy UK economy", "Whole economy", "One firm per sector")
 
 class TestSimulatorNotebook:
     """Check simulator.py with every model, policy and kind of setting."""
-
-    def test_notebook_passes_marimo_check(self):
-        _marimo_check("simulator.py")
 
     def test_every_model_is_tested(self, opened):
         assert tuple(opened["MODELS"]) == MODELS

@@ -1,6 +1,6 @@
 import marimo
 
-__generated_with = "0.10.0"
+__generated_with = "0.26.1"
 app = marimo.App(width="medium")
 
 
@@ -27,10 +27,18 @@ def _(mo):
     import numpy as np
 
     from companies_house_abm.abm.agents.household import Household
-    from companies_house_abm.abm.config import HouseholdBehaviorConfig
+    from companies_house_abm.abm.base import ConfiguredModel
+    from companies_house_abm.abm.config import HouseholdBehaviorConfig, ModelConfig
 
     mo.md("## 1. Single Household")
-    return Household, HouseholdBehaviorConfig, np, plt
+    return (
+        ConfiguredModel,
+        Household,
+        HouseholdBehaviorConfig,
+        ModelConfig,
+        np,
+        plt,
+    )
 
 
 @app.cell
@@ -62,27 +70,37 @@ def _(mo):
 
 @app.cell
 def _(
+    ConfiguredModel,
     Household,
     HouseholdBehaviorConfig,
+    ModelConfig,
     income_slider,
-    mo,
     mpc_slider,
     smoothing_slider,
     wealth_slider,
 ):
-    _behavior = HouseholdBehaviorConfig(
-        consumption_smoothing=smoothing_slider.value,
-    )
-    hh = Household(
-        agent_id="demo_hh",
-        income=income_slider.value / 4,
-        wealth=float(wealth_slider.value),
-        mpc=mpc_slider.value,
-        employed=True,
-        employer_id="firm_0",
-        wage=income_slider.value / 4,
-        behavior=_behavior,
-    )
+    def create_model() -> ConfiguredModel[ModelConfig]:
+        """Create a model without agents, which holds the settings."""
+        behavior = HouseholdBehaviorConfig(consumption_smoothing=smoothing_slider.value)
+        return ConfiguredModel(ModelConfig(household_behavior=behavior))
+
+    def create_household() -> Household:
+        """Create a household with a job."""
+        return Household(
+            create_model(),
+            income=income_slider.value / 4,
+            wealth=float(wealth_slider.value),
+            mpc=mpc_slider.value,
+            employed=True,
+            wage=income_slider.value / 4,
+        )
+
+    return create_household, create_model
+
+
+@app.cell
+def _(create_household, mo):
+    hh = create_household()
     state = hh.get_state()
     mo.md(
         f"""
@@ -96,13 +114,13 @@ def _(
         | Employed | {state["employed"]} |
         """
     )
-    return hh, state
 
 
 @app.cell
 def _(mo):
-    mo.md("## 2. Simulate Consumption & Saving Dynamics")
-    return ()
+    mo.md("""
+    ## 2. Simulate Consumption & Saving Dynamics
+    """)
 
 
 @app.cell
@@ -113,26 +131,8 @@ def _(mo):
 
 
 @app.cell
-def _(
-    Household,
-    HouseholdBehaviorConfig,
-    income_slider,
-    mpc_slider,
-    n_periods,
-    np,
-    plt,
-    smoothing_slider,
-    wealth_slider,
-):
-    _beh = HouseholdBehaviorConfig(consumption_smoothing=smoothing_slider.value)
-    _hh = Household(
-        income=income_slider.value / 4,
-        wealth=float(wealth_slider.value),
-        mpc=mpc_slider.value,
-        employed=True,
-        wage=income_slider.value / 4,
-        behavior=_beh,
-    )
+def _(create_household, n_periods, np, plt):
+    _hh = create_household()
 
     hist: dict[str, list[float]] = {
         "income": [],
@@ -158,42 +158,36 @@ def _(
 
     fig.tight_layout()
     fig
-    return axes, fig, hist, periods
 
 
 @app.cell
 def _(mo):
-    mo.md(
-        """
-        ## 3. MPC and Wealth Distribution
+    mo.md("""
+    ## 3. MPC and Wealth Distribution
 
-        The distribution of MPCs across households shapes the aggregate
-        consumption function and therefore the fiscal multiplier.
-        """
-    )
-    return ()
+    The distribution of MPCs across households shapes the aggregate
+    consumption function and therefore the fiscal multiplier.
+    """)
 
 
 @app.cell
-def _(Household, HouseholdBehaviorConfig, np, plt, smoothing_slider):
+def _(Household, create_model, np, plt):
     rng = np.random.default_rng(42)
     _n = 500
-    _beh2 = HouseholdBehaviorConfig(consumption_smoothing=smoothing_slider.value)
-    pop = [
-        Household(
-            income=float(rng.lognormal(np.log(8_750), 0.4)),
-            wealth=float(rng.pareto(1.5) * 10_000),
-            mpc=float(np.clip(rng.normal(0.8, 0.1), 0.1, 0.99)),
-            employed=bool(rng.random() > 0.05),
-            wage=float(rng.lognormal(np.log(8_750), 0.4)),
-            behavior=_beh2,
-        )
-        for _ in range(_n)
-    ]
+    _model = create_model()
+    # A list or an array gives each of the agents its own value
+    Household.create_agents(
+        _model,
+        _n,
+        wealth=rng.pareto(1.5, size=_n) * 10_000,
+        mpc=np.clip(rng.normal(0.8, 0.1, size=_n), 0.1, 0.99),
+        employed=rng.random(_n) > 0.05,
+        wage=rng.lognormal(np.log(8_750), 0.4, size=_n),
+    )
+    pop = _model.agents_of_type(Household)
 
     for _ in range(10):
-        for h in pop:
-            h.step()
+        pop.do("step")
 
     fig2, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 4))
     ax1.hist([h.wealth for h in pop], bins=30, edgecolor="black", alpha=0.7)
@@ -211,7 +205,6 @@ def _(Household, HouseholdBehaviorConfig, np, plt, smoothing_slider):
     ax2.set_ylabel("Consumption (£)")
     fig2.tight_layout()
     fig2
-    return ax1, ax2, fig2, pop, rng
 
 
 if __name__ == "__main__":

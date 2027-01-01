@@ -1,6 +1,6 @@
 import marimo
 
-__generated_with = "0.10.0"
+__generated_with = "0.26.1"
 app = marimo.App(width="medium")
 
 
@@ -23,37 +23,21 @@ def _():
 
 @app.cell
 def _(mo):
+    from dataclasses import replace
+
     import matplotlib.pyplot as plt
     import numpy as np
 
-    from companies_house_abm.abm.config import (
-        FirmBehaviorConfig,
-        FiscalRuleConfig,
-        HouseholdBehaviorConfig,
-        ModelConfig,
-        SimulationConfig,
-        TaylorRuleConfig,
-    )
-    from companies_house_abm.abm.model import Simulation
+    from companies_house_abm.abm import Simulation, load_config
 
     mo.md("## 1. Configure the Simulation")
-    return (
-        FirmBehaviorConfig,
-        FiscalRuleConfig,
-        HouseholdBehaviorConfig,
-        ModelConfig,
-        Simulation,
-        SimulationConfig,
-        TaylorRuleConfig,
-        np,
-        plt,
-    )
+    return Simulation, load_config, np, plt, replace
 
 
 @app.cell
 def _(mo):
-    n_firms = mo.ui.slider(20, 200, value=50, step=10, label="Number of firms")
-    n_hh = mo.ui.slider(50, 500, value=100, step=50, label="Number of households")
+    n_firms = mo.ui.slider(50, 1000, value=200, step=50, label="Number of firms")
+    n_hh = mo.ui.slider(500, 5000, value=1000, step=500, label="Number of households")
     n_periods_eco = mo.ui.slider(10, 100, value=40, step=10, label="Simulation periods")
     seed = mo.ui.slider(1, 100, value=42, step=1, label="Random seed")
     mo.md(
@@ -92,13 +76,8 @@ def _(mo):
 
 @app.cell
 def _(
-    FirmBehaviorConfig,
-    FiscalRuleConfig,
-    HouseholdBehaviorConfig,
-    ModelConfig,
     Simulation,
-    SimulationConfig,
-    TaylorRuleConfig,
+    load_config,
     markup_eco,
     mo,
     mpc_eco,
@@ -106,59 +85,19 @@ def _(
     n_hh,
     n_periods_eco,
     pi_target,
+    replace,
     seed,
 ):
-    config = ModelConfig(
-        simulation=SimulationConfig(
-            periods=n_periods_eco.value,
-            seed=seed.value,
-        ),
-        firm_behavior=FirmBehaviorConfig(price_markup=markup_eco.value),
-        household_behavior=HouseholdBehaviorConfig(),
-        taylor_rule=TaylorRuleConfig(inflation_target=pi_target.value),
-        fiscal_rule=FiscalRuleConfig(),
+    _usual = load_config()
+    config = replace(
+        _usual,
+        simulation=replace(_usual.simulation, seed=seed.value),
+        firms=replace(_usual.firms, sample_size=n_firms.value),
+        firm_behavior=replace(_usual.firm_behavior, price_markup=markup_eco.value),
+        households=replace(_usual.households, count=n_hh.value, mpc_mean=mpc_eco.value),
+        taylor_rule=replace(_usual.taylor_rule, inflation_target=pi_target.value),
     )
-    # Override counts via the config objects
-    config_dict = {
-        "firms": config.firms,
-        "households": config.households,
-    }
     sim = Simulation(config)
-
-    # Manually set desired counts before initializing
-    sim.config = ModelConfig(
-        simulation=SimulationConfig(
-            periods=n_periods_eco.value,
-            seed=seed.value,
-        ),
-        firms=config.firms,
-        firm_behavior=FirmBehaviorConfig(price_markup=markup_eco.value),
-        households=config.households,
-        household_behavior=HouseholdBehaviorConfig(),
-        banks=config.banks,
-        taylor_rule=TaylorRuleConfig(inflation_target=pi_target.value),
-        fiscal_rule=FiscalRuleConfig(),
-    )
-    sim._rng = __import__("numpy").random.default_rng(seed.value)
-    sim.central_bank = __import__(
-        "companies_house_abm.abm.agents.central_bank", fromlist=["CentralBank"]
-    ).CentralBank(taylor_rule=TaylorRuleConfig(inflation_target=pi_target.value))
-
-    sim.initialize_agents()
-
-    # Trim to requested sizes
-    sim.firms = sim.firms[: n_firms.value]
-    sim.households = sim.households[: n_hh.value]
-
-    # Update MPC for households
-    for _h in sim.households:
-        _h.mpc = mpc_eco.value
-
-    # Rewire markets
-    sim.goods_market.set_agents(sim.firms, sim.households, sim.government)
-    sim.labor_market.set_agents(sim.firms, sim.households, sim._rng)
-    sim.credit_market.set_agents(sim.firms, sim.banks)
-
     result = sim.run(periods=n_periods_eco.value)
     mo.md(
         f"""
@@ -168,7 +107,7 @@ def _(
         and **{n_hh.value}** households.
         """
     )
-    return config, config_dict, result, sim
+    return result, sim
 
 
 @app.cell
@@ -186,7 +125,7 @@ def _(np, plt, result):
 
     # Inflation
     axes[0, 1].plot(periods_arr, [r.inflation * 100 for r in records])
-    axes[0, 1].set_title("Inflation (%)")
+    axes[0, 1].set_title("Inflation (% per quarter)")
     axes[0, 1].grid(alpha=0.3)
 
     # Unemployment
@@ -210,7 +149,7 @@ def _(np, plt, result):
         ],
         alpha=0.7,
     )
-    axes[2, 0].set_title("Government Deficit (+) / Surplus (-)")
+    axes[2, 0].set_title("Government Surplus (+) / Deficit (-)")
     axes[2, 0].grid(alpha=0.3)
 
     # Employment
@@ -220,13 +159,13 @@ def _(np, plt, result):
 
     fig.tight_layout()
     fig
-    return axes, fig, periods_arr, records
 
 
 @app.cell
 def _(mo):
-    mo.md("## 3. Firm-Level Distributions")
-    return ()
+    mo.md("""
+    ## 3. Firm-Level Distributions
+    """)
 
 
 @app.cell
@@ -256,7 +195,6 @@ def _(plt, sim):
     fig3.suptitle("Firm-Level Heterogeneity (Final Period)", fontsize=14)
     fig3.tight_layout()
     fig3
-    return active, axes3, employees, fig3, profits, turnovers
 
 
 @app.cell
@@ -277,7 +215,6 @@ def _(mo, result, sim):
         | Total employment | {final.total_employment:,} |
         """
     )
-    return bankrupt_count, final
 
 
 if __name__ == "__main__":

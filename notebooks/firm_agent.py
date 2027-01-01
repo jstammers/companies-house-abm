@@ -1,6 +1,6 @@
 import marimo
 
-__generated_with = "0.10.0"
+__generated_with = "0.26.1"
 app = marimo.App(width="medium")
 
 
@@ -27,10 +27,11 @@ def _(mo):
     import numpy as np
 
     from companies_house_abm.abm.agents.firm import Firm
-    from companies_house_abm.abm.config import FirmBehaviorConfig
+    from companies_house_abm.abm.base import ConfiguredModel
+    from companies_house_abm.abm.config import FirmBehaviorConfig, ModelConfig
 
     mo.md("## 1. Create a Single Firm")
-    return FirmBehaviorConfig, Firm, np, plt
+    return ConfiguredModel, Firm, FirmBehaviorConfig, ModelConfig, np, plt
 
 
 @app.cell
@@ -60,26 +61,35 @@ def _(mo):
 
 @app.cell
 def _(
+    ConfiguredModel,
     Firm,
     FirmBehaviorConfig,
+    ModelConfig,
     capital_slider,
     employees_slider,
     markup_slider,
-    mo,
     turnover_slider,
 ):
-    behavior = FirmBehaviorConfig(price_markup=markup_slider.value)
-    firm = Firm(
-        agent_id="demo_firm",
-        sector="manufacturing",
-        employees=employees_slider.value,
-        wage_bill=employees_slider.value * 8_750,
-        turnover=float(turnover_slider.value),
-        capital=float(capital_slider.value),
-        cash=50_000.0,
-        equity=float(capital_slider.value) + 50_000.0,
-        behavior=behavior,
-    )
+    def create_firm() -> Firm:
+        """Create a firm, which reads its settings from its model."""
+        behavior = FirmBehaviorConfig(price_markup=markup_slider.value)
+        return Firm(
+            ConfiguredModel(ModelConfig(firm_behavior=behavior)),
+            sector="manufacturing",
+            employees=employees_slider.value,
+            wage_bill=employees_slider.value * 8_750,
+            turnover=float(turnover_slider.value),
+            capital=float(capital_slider.value),
+            cash=50_000.0,
+            equity=float(capital_slider.value) + 50_000.0,
+        )
+
+    return (create_firm,)
+
+
+@app.cell
+def _(create_firm, mo):
+    firm = create_firm()
     state = firm.get_state()
     mo.md(
         f"""
@@ -97,13 +107,13 @@ def _(
         | Markup | {state["markup"]:.2%} |
         """
     )
-    return behavior, firm, state
 
 
 @app.cell
 def _(mo):
-    mo.md("## 2. Simulate Multiple Periods")
-    return ()
+    mo.md("""
+    ## 2. Simulate Multiple Periods
+    """)
 
 
 @app.cell
@@ -114,29 +124,8 @@ def _(mo):
 
 
 @app.cell
-def _(
-    Firm,
-    FirmBehaviorConfig,
-    capital_slider,
-    employees_slider,
-    markup_slider,
-    n_periods_slider,
-    np,
-    plt,
-    turnover_slider,
-):
-    _behavior = FirmBehaviorConfig(price_markup=markup_slider.value)
-    _firm = Firm(
-        agent_id="sim_firm",
-        sector="manufacturing",
-        employees=employees_slider.value,
-        wage_bill=employees_slider.value * 8_750,
-        turnover=float(turnover_slider.value),
-        capital=float(capital_slider.value),
-        cash=50_000.0,
-        equity=float(capital_slider.value) + 50_000.0,
-        behavior=_behavior,
-    )
+def _(create_firm, n_periods_slider, np, plt):
+    _firm = create_firm()
 
     history: dict[str, list[float]] = {
         "turnover": [],
@@ -164,28 +153,24 @@ def _(
 
     fig.tight_layout()
     fig
-    return axes, fig, history, periods
 
 
 @app.cell
 def _(mo):
-    mo.md(
-        """
-        ## 3. Key Insights
+    mo.md("""
+    ## 3. Key Insights
 
-        - **Turnover** depends on how much inventory the firm can sell at its
-          posted price.
-        - **Markup** is adapted in response to excess demand signals from the
-          goods market — here the firm operates in isolation so the signal is
-          flat.
-        - **Inventory** accumulates when output exceeds sales.
-        - **Cash** and **equity** track profitability over time.
+    - **Turnover** depends on how much inventory the firm can sell at its
+      posted price.
+    - **Markup** is adapted in response to excess demand signals from the
+      goods market — here the firm operates in isolation so the signal is
+      flat.
+    - **Inventory** accumulates when output exceeds sales.
+    - **Cash** and **equity** track profitability over time.
 
-        Connect this firm to a `GoodsMarket` and `LaborMarket` (see the
-        *ecosystem* notebook) to see richer dynamics.
-        """
-    )
-    return ()
+    Connect this firm to a `GoodsMarket` and `LaborMarket` (see the
+    *ecosystem* notebook) to see richer dynamics.
+    """)
 
 
 if __name__ == "__main__":

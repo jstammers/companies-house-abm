@@ -1,6 +1,6 @@
 import marimo
 
-__generated_with = "0.10.0"
+__generated_with = "0.26.1"
 app = marimo.App(width="medium")
 
 
@@ -26,10 +26,23 @@ def _(mo):
     import numpy as np
 
     from companies_house_abm.abm.agents.bank import Bank
-    from companies_house_abm.abm.config import BankBehaviorConfig, BankConfig
+    from companies_house_abm.abm.base import ConfiguredModel
+    from companies_house_abm.abm.config import (
+        BankBehaviorConfig,
+        BankConfig,
+        ModelConfig,
+    )
 
     mo.md("## 1. Bank Configuration")
-    return Bank, BankBehaviorConfig, BankConfig, np, plt
+    return (
+        Bank,
+        BankBehaviorConfig,
+        BankConfig,
+        ConfiguredModel,
+        ModelConfig,
+        np,
+        plt,
+    )
 
 
 @app.cell
@@ -58,24 +71,32 @@ def _(mo):
 
 
 @app.cell
-def _(Bank, BankBehaviorConfig, BankConfig, buffer, capital_req, markup, mo, risk_sens):
-    cfg = BankConfig(
-        capital_requirement=capital_req.value,
-        reserve_requirement=0.01,
+def _(
+    Bank,
+    BankBehaviorConfig,
+    BankConfig,
+    ConfiguredModel,
+    ModelConfig,
+    buffer,
+    capital_req,
+    markup,
+    mo,
+    risk_sens,
+):
+    config = ModelConfig(
+        banks=BankConfig(capital_requirement=capital_req.value),
+        bank_behavior=BankBehaviorConfig(
+            base_interest_markup=markup.value,
+            risk_premium_sensitivity=risk_sens.value,
+            capital_buffer=buffer.value,
+        ),
     )
-    beh = BankBehaviorConfig(
-        base_interest_markup=markup.value,
-        risk_premium_sensitivity=risk_sens.value,
-        capital_buffer=buffer.value,
-    )
+    # Agents read their settings from the model that they belong to
     bank = Bank(
-        agent_id="demo_bank",
+        ConfiguredModel(config),
         capital=1_000_000.0,
         reserves=100_000.0,
         loans=5_000_000.0,
-        deposits=4_000_000.0,
-        config=cfg,
-        behavior=beh,
     )
     mo.md(
         f"""
@@ -87,18 +108,20 @@ def _(Bank, BankBehaviorConfig, BankConfig, buffer, capital_req, markup, mo, ris
         | Loans | £{bank.loans:,.0f} |
         | Deposits | £{bank.deposits:,.0f} |
         | Capital ratio | {bank.capital_ratio:.2%} |
-        | Required ratio | {capital_req.value + buffer.value:.2%} |
+        | Required ratio | {capital_req.value:.2%} |
+        | Ratio that it aims for | {capital_req.value + buffer.value:.2%} |
         | Meets requirement | {bank.meets_capital_requirement} |
         | Reserve ratio | {bank.reserve_ratio:.2%} |
         """
     )
-    return bank, beh, cfg
+    return bank, config
 
 
 @app.cell
 def _(mo):
-    mo.md("## 2. Lending Decision")
-    return ()
+    mo.md("""
+    ## 2. Lending Decision
+    """)
 
 
 @app.cell
@@ -132,31 +155,22 @@ def _(bank, mo):
         Interest rate charged: **{bank.interest_rate:.2%}**
         """
     )
-    return rows, table, test_cases
 
 
 @app.cell
 def _(mo):
-    mo.md("## 3. NPL Impact on Lending Rate")
-    return ()
+    mo.md("""
+    ## 3. NPL Impact on Lending Rate
+    """)
 
 
 @app.cell
-def _(Bank, BankBehaviorConfig, BankConfig, capital_req, markup, np, plt, risk_sens):
+def _(Bank, ConfiguredModel, config, np, plt):
     npl_fractions = np.linspace(0, 0.15, 50)
     rates = []
 
     for npl_frac in npl_fractions:
-        _b = Bank(
-            capital=1_000_000.0,
-            loans=5_000_000.0,
-            deposits=4_000_000.0,
-            config=BankConfig(capital_requirement=capital_req.value),
-            behavior=BankBehaviorConfig(
-                base_interest_markup=markup.value,
-                risk_premium_sensitivity=risk_sens.value,
-            ),
-        )
+        _b = Bank(ConfiguredModel(config), capital=1_000_000.0, loans=5_000_000.0)
         _b.non_performing_loans = npl_frac * _b.loans
         _b.set_policy_rate(0.05)
         rates.append(_b.interest_rate)
@@ -169,7 +183,6 @@ def _(Bank, BankBehaviorConfig, BankConfig, capital_req, markup, np, plt, risk_s
     ax.grid(alpha=0.3)
     fig.tight_layout()
     fig
-    return ax, fig, npl_fractions, rates
 
 
 if __name__ == "__main__":

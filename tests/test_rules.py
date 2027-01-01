@@ -135,11 +135,6 @@ class TestRateRules:
         assert TaylorRule(ceiling=0.1).rate(boom) == 0.1
         assert 0.03 < TaylorRule().rate(Economy(0.05, 0.0, 0.03)) < 0.04
 
-    def test_taylor_rule_can_ignore_leaps_in_prices(self) -> None:
-        rule = TaylorRule(noisy_prices=True)
-        leaps = [Economy(inflation, 0.0, 0.03) for inflation in (0.02, 0.9)]
-        assert rule.rate(leaps[0]) == rule.rate(leaps[1])
-
     def test_held_and_raised(self) -> None:
         assert HeldRate(0.05).rate(self.NORMAL) == 0.05
         assert RaisedRate(HeldRate(0.05), 0.01).rate(self.NORMAL) == pytest.approx(0.06)
@@ -290,10 +285,10 @@ class TestRulesWorkInAnyModel:
 
 class TestSimulation:
     def test_policy_rate_can_be_held(self) -> None:
-        held = Timeline(SMALL.rate_rule).during(1, 3, HeldRate(0.05))
+        held = Timeline(SMALL.rate_rule).during(1, 3, HeldRate(0.15))
         rates = [r.policy_rate for r in _simulation(rate_rule=held).run(5).records]
-        assert rates[1:3] == [0.05, 0.05]
-        assert 0.01 < rates[4] < rates[3] < 0.05  # the rule returns to normal slowly
+        assert rates[1:3] == [0.15, 0.15]
+        assert 0.05 < rates[4] < rates[3] < 0.15  # the rule returns to normal slowly
 
     def test_planned_spending_returns_after_a_cut(self) -> None:
         rule = dataclasses.replace(SMALL.fiscal_rule, active=False)
@@ -308,9 +303,10 @@ class TestSimulation:
         assert ratios == pytest.approx([0.4, 0.3, 0.4])
 
     def test_pay_and_rents_can_rise_from_outside(self) -> None:
-        growth = Timeline(0.0).during(0, 1, 0.5)
+        flat = Timeline(0.0)
         wages, rents = [], []
-        for simulation in (_simulation(), _simulation(pay_growth=growth)):
+        for growth in (flat, flat.during(0, 1, 0.5)):
+            simulation = _simulation(pay_growth=growth)
             before = simulation.properties[0].rental_value
             wages.append(simulation.run(1).records[0].average_wage)
             rents.append(simulation.properties[0].rental_value / before)

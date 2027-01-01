@@ -36,6 +36,7 @@ class Firm(EconomyAgent):
         inventory: Stock of unsold goods.
         cash: Liquid assets.
         debt: Outstanding loans.
+        interest: Interest due on them this period.
         capital: Tangible fixed assets (productive capacity).
         equity: Net assets (assets minus liabilities).
         profit: Net profit for the current period.
@@ -64,6 +65,7 @@ class Firm(EconomyAgent):
         self.capital = capital
         self.cash = cash
         self.debt = debt
+        self.interest: float = 0.0
         self.equity = equity
 
         # Derived / mutable state
@@ -157,7 +159,7 @@ class Firm(EconomyAgent):
         """
         revenue = self.turnover  # monetary; set by goods market each period
         self.wage_bill = self.employees * self.wage_rate
-        self.profit = revenue - self.wage_bill
+        self.profit = revenue - self.wage_bill - self.interest
         self.cash += self.profit
         self.equity += self.profit
 
@@ -175,9 +177,9 @@ class Firm(EconomyAgent):
 
         Returns:
             The amount paid to the owners. A firm keeps what it needs to stay out
-            of debt.
+            of debt, or to repay it.
         """
-        dividend = max(min(self.profit - tax, self.cash - tax), 0.0)
+        dividend = max(min(self.profit, self.cash) - tax - self.debt, 0.0)
         self.cash -= tax + dividend
         self.equity -= tax + dividend
         return dividend

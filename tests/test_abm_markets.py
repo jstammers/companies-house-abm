@@ -70,7 +70,6 @@ def _make_banks(n: int = 2) -> list[Bank]:
             capital=1_000_000.0,
             reserves=100_000.0,
             loans=500_000.0,
-            deposits=400_000.0,
         )
         for i in range(n)
     ]
@@ -411,5 +410,45 @@ class TestCreditMarket:
             "total_rejections",
             "average_rate",
             "total_defaults",
+            "interest_paid",
         }
         assert set(state.keys()) == expected
+
+    def _market(self, n_firms: int, n_banks: int):
+        firms, banks = _make_firms(n_firms), _make_banks(n_banks)
+        for bank in banks:
+            bank.loans = 0.0
+            bank.interest_rate = 0.08
+        market = CreditMarket(_model())
+        market.set_agents(firms, banks)
+        return market, firms, banks
+
+    def test_firms_pay_interest_and_repay_what_they_can(self):
+        market, firms, banks = self._market(2, 1)
+        for firm, cash in zip(firms, (30_000.0, 500_000.0), strict=True):
+            firm.debt, firm.cash = 100_000.0, cash
+        banks[0].loans = 200_000.0
+        state = market.clear()
+        assert [firm.interest for firm in firms] == [2_000.0, 2_000.0]
+        assert state["interest_paid"] == 4_000.0
+        assert [firm.debt for firm in firms] == [70_000.0, 0.0]
+        assert [firm.cash for firm in firms] == [0.0, 400_000.0]
+        assert banks[0].loans == 70_000.0
+
+    def test_each_firm_has_one_bank(self):
+        market, firms, banks = self._market(4, 2)
+        for _ in range(2):
+            firms[2].cash = firms[3].cash = -10_000.0
+            market.clear()
+        assert banks[0].loans == firms[2].debt == 20_000.0
+        assert banks[1].loans == firms[3].debt == 20_000.0
+
+    def test_the_bank_of_a_failed_firm_writes_off_its_loan(self):
+        market, firms, banks = self._market(2, 2)
+        firms[1].debt = banks[1].loans = 50_000.0
+        firms[1].bankrupt = True
+        assert market.clear()["total_defaults"] == 1
+        assert (banks[0].non_performing_loans, banks[0].loans) == (0.0, 0.0)
+        assert (banks[1].non_performing_loans, banks[1].loans) == (50_000.0, 0.0)
+        assert market.clear()["total_defaults"] == 0  # only once
+        assert banks[1].non_performing_loans == 0.0

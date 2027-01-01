@@ -28,7 +28,6 @@ def _make_bank(
     capital: float = 10_000_000.0,
     reserves: float = 1_000_000.0,
     loans: float = 50_000_000.0,
-    deposits: float = 60_000_000.0,
     mortgage: MortgageConfig | None = None,
 ) -> Bank:
     bank = Bank(
@@ -36,7 +35,6 @@ def _make_bank(
         capital=capital,
         reserves=reserves,
         loans=loans,
-        deposits=deposits,
     )
     bank.mortgage_rate = 0.04
     return bank

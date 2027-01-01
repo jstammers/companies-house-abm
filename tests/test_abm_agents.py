@@ -122,6 +122,18 @@ class TestFirm:
         assert firm.pay_out_profit(tax=20.0) == 80.0
         assert (firm.cash, firm.equity) == (200.0, 700.0)
 
+    def test_firm_keeps_profit_to_repay_its_debt(self):
+        firm = Firm(_model(), cash=300.0, debt=50.0)
+        firm.profit = 100.0
+        assert firm.pay_out_profit(tax=20.0) == 30.0
+        assert firm.cash == 250.0
+
+    def test_interest_lowers_profit(self):
+        firm = Firm(_model(), employees=1, wage_bill=60.0, turnover=100.0)
+        firm.interest = 5.0
+        firm.step()
+        assert firm.profit == 35.0
+
     def test_firm_in_debt_pays_out_nothing(self):
         firm = Firm(_model(), cash=-50.0)
         firm.profit = 100.0
@@ -386,7 +398,6 @@ class TestBank:
         capital: float = 1_000_000.0,
         reserves: float = 100_000.0,
         loans: float = 5_000_000.0,
-        deposits: float = 4_000_000.0,
         config: BankConfig | None = None,
         behavior: BankBehaviorConfig | None = None,
     ) -> Bank:
@@ -398,7 +409,6 @@ class TestBank:
             capital=capital,
             reserves=reserves,
             loans=loans,
-            deposits=deposits,
         )
 
     def test_init_defaults(self):
@@ -415,18 +425,19 @@ class TestBank:
         assert bank.capital_ratio == 1.0
 
     def test_reserve_ratio(self):
-        bank = self._make_bank(reserves=100_000.0, deposits=1_000_000.0)
+        bank = self._make_bank(capital=100_000.0, reserves=100_000.0, loans=1_000_000.0)
+        assert bank.deposits == 1_000_000.0  # what it lent and its reserves came from
         assert bank.reserve_ratio == 0.1
 
     def test_reserve_ratio_no_deposits(self):
-        bank = self._make_bank(deposits=0.0)
+        bank = self._make_bank(capital=0.0, reserves=0.0, loans=0.0)
         assert bank.reserve_ratio == 1.0
 
     def test_meets_capital_requirement(self):
-        # capital_requirement=0.10, buffer=0.02, so need ratio > 0.12
-        bank = self._make_bank(capital=650_000.0, loans=5_000_000.0)
-        assert bank.capital_ratio > 0.12
+        # capital_requirement=0.10. The buffer is what banks aim for, not a limit
+        bank = self._make_bank(capital=550_000.0, loans=5_000_000.0)
         assert bank.meets_capital_requirement is True
+        assert bank.target_capital == pytest.approx(600_000.0)
 
     def test_fails_capital_requirement(self):
         bank = self._make_bank(capital=100_000.0, loans=5_000_000.0)
@@ -472,17 +483,59 @@ class TestBank:
         assert approved is False
 
     def test_extend_loan(self):
-        bank = self._make_bank(loans=1_000_000.0, deposits=500_000.0)
+        bank = self._make_bank(capital=500_000.0, reserves=0.0, loans=1_000_000.0)
         bank.interest_rate = 0.05
         rate = bank.extend_loan(50_000.0)
         assert rate == 0.05
         assert bank.loans == 1_050_000.0
         assert bank.deposits == 550_000.0
 
-    def test_record_default(self):
-        bank = self._make_bank()
-        bank.record_default(100_000.0)
-        assert bank.non_performing_loans == 100_000.0
+    def test_existing_debt_counts_when_a_firm_asks_for_more(self):
+        bank = self._make_bank(capital=1_000_000.0, loans=1_000_000.0)
+        terms = {"borrower_equity": 50_000.0, "borrower_revenue": 100_000.0}
+        assert bank.evaluate_loan(10_000.0, **terms, borrower_debt=80_000.0)
+        assert not bank.evaluate_loan(10_000.0, **terms, borrower_debt=95_000.0)
+
+    def test_the_margin_pays_for_costs_and_the_rest_builds_up_capital(self):
+        behavior = BankBehaviorConfig(running_costs=0.6)
+        bank = self._make_bank(500_000.0, loans=5_000_000.0, behavior=behavior)
+        bank.mortgage_book = 10_000_000.0
+        bank.set_policy_rate(0.04)
+        bank.step()
+        # A quarter of 2% on loans to firms and of 1.5% on mortgages, less 60%
+        earned = 0.4 * (0.02 * 5_000_000.0 + 0.015 * 10_000_000.0) / 4
+        assert bank.profit == bank.retained == pytest.approx(earned)
+        assert bank.capital == pytest.approx(500_000.0 + earned)
+
+    def test_the_margin_does_not_depend_on_the_policy_rate(self):
+        profits = []
+        for rate in (0.001, 0.08):
+            bank = self._make_bank()
+            bank.set_policy_rate(rate)
+            bank.step()
+            profits.append(bank.profit)
+        assert profits[0] == pytest.approx(profits[1]) and profits[0] > 0
+
+    def test_a_bank_with_enough_capital_pays_out_its_profit(self):
+        bank = self._make_bank(capital=600_000.0, loans=5_000_000.0)
+        bank.set_policy_rate(0.02)
+        bank.step()
+        assert bank.profit > 0
+        assert (bank.capital, bank.retained) == (600_000.0, 0.0)
+
+    def test_bad_loans_cost_capital_once(self):
+        bank = self._make_bank(capital=600_000.0, loans=5_000_000.0)
+        bank.set_policy_rate(0.02)
+        bank.write_off(1_000_000.0)
+        assert (bank.loans, bank.non_performing_loans) == (4_000_000.0, 1_000_000.0)
+        bank.step()
+        # The bank gets the collateral, half of the loan
+        assert -500_000.0 < bank.profit < -480_000.0
+        assert bank.capital == pytest.approx(600_000.0 + bank.profit)
+        assert bank.retained == pytest.approx(1_000_000.0 + bank.profit)
+        bank.write_off(0.0)
+        bank.step()
+        assert bank.profit > 0
 
     def test_record_repayment(self):
         bank = self._make_bank(loans=1_000_000.0)
@@ -528,6 +581,24 @@ class TestCentralBank:
         cb = CentralBank(_model(taylor_rule=cfg))
         assert cb.rule.target == 0.03
         assert cb.policy_rate == 0.03
+
+    def test_inflation_is_judged_over_a_year(self):
+        cb = CentralBank(_model())
+        for _ in range(8):  # 0.5% a quarter is the target of 2% a year
+            cb.update_observations(inflation=1.02**0.25 - 1, output_gap=0.0)
+            cb.step()
+        assert cb.current_inflation == pytest.approx(0.02)
+        assert cb.policy_rate == pytest.approx(0.02)
+
+    def test_one_leap_in_prices_counts_for_a_year(self):
+        cb = CentralBank(_model())
+        rates = []
+        for inflation in (0.05, 0.0, 0.0, 0.0, 0.0, 0.0):
+            cb.update_observations(inflation, output_gap=0.0)
+            cb.step()
+            rates.append(cb.policy_rate)
+        assert rates[3] > rates[2] > rates[1] > rates[0] > 0.02
+        assert rates[5] < rates[4] < rates[3]
 
     def test_step_inflation_above_target(self):
         cb = CentralBank(_model())

@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from companies_house_abm.abm.base import EconomyAgent
+from companies_house_abm.abm.config import PERIODS_PER_YEAR
 
 if TYPE_CHECKING:
     from typing import Any
@@ -23,14 +24,20 @@ if TYPE_CHECKING:
 class Bank(EconomyAgent):
     """A bank agent.
 
+    Borrowers pay interest to the bank. It keeps a margin and passes the rest on to
+    savers. The margin pays for its running costs and bad loans, and what is left is
+    profit. The bank keeps profit until it has the capital that it aims for, and pays
+    out the rest.
+
     Attributes:
         capital: Bank equity / own funds.
         reserves: Central bank reserves held.
-        loans: Total outstanding loans.
-        deposits: Total deposits held.
-        non_performing_loans: Loans in default.
-        interest_rate: Rate charged on new loans.
+        loans: What firms owe.
+        non_performing_loans: What firms owed that failed in this period.
+        interest_rate: Yearly rate charged on loans to firms.
         profit: Net income for the period.
+        retained: Part of the interest that goes into capital or replaces bad loans.
+            Savers, staff and owners get the rest.
     """
 
     def __init__(
@@ -40,19 +47,16 @@ class Bank(EconomyAgent):
         capital: float = 0.0,
         reserves: float = 0.0,
         loans: float = 0.0,
-        deposits: float = 0.0,
     ) -> None:
         super().__init__(model)
         self.capital = capital
         self.reserves = reserves
         self.loans = loans
-        self.deposits = deposits
         self.non_performing_loans: float = 0.0
         self.interest_rate: float = 0.05
         self._policy_rate: float = 0.05
         self.profit: float = 0.0
-        self._interest_income: float = 0.0
-        self._interest_expense: float = 0.0
+        self.retained: float = 0.0
 
         # Mortgage state
         self.mortgage_book: float = 0.0
@@ -69,14 +73,31 @@ class Bank(EconomyAgent):
     # ------------------------------------------------------------------
 
     @property
+    def risk_weighted_assets(self) -> float:
+        """What borrowers owe, counting safer loans for less."""
+        return (
+            self.loans * self.config.banks.risk_weight
+            + self.mortgage_book * self.config.mortgage.mortgage_risk_weight
+        )
+
+    @property
     def capital_ratio(self) -> float:
         """Capital adequacy ratio (capital / risk-weighted assets)."""
-        rw = self.config.banks.risk_weight
-        mortgage_rw = self.config.mortgage.mortgage_risk_weight
-        risk_weighted = self.loans * rw + self.mortgage_book * mortgage_rw
+        risk_weighted = self.risk_weighted_assets
         if risk_weighted <= 0:
             return 1.0
         return self.capital / risk_weighted
+
+    @property
+    def target_capital(self) -> float:
+        """The capital that the bank aims for: what it must have, and a buffer."""
+        buffer = self.config.bank_behavior.capital_buffer
+        return (self.capital_requirement + buffer) * self.risk_weighted_assets
+
+    @property
+    def deposits(self) -> float:
+        """What savers hold: loans and reserves, less the bank's own capital."""
+        return self.loans + self.mortgage_book + self.reserves - self.capital
 
     @property
     def reserve_ratio(self) -> float:
@@ -87,24 +108,24 @@ class Bank(EconomyAgent):
 
     @property
     def meets_capital_requirement(self) -> bool:
-        """Whether the bank satisfies the regulatory capital requirement."""
-        buffer = self.config.bank_behavior.capital_buffer
-        return self.capital_ratio >= self.capital_requirement + buffer
+        """Whether the bank has the capital it must have. If not, it cannot lend."""
+        return self.capital_ratio >= self.capital_requirement
 
     # ------------------------------------------------------------------
     # Step logic
     # ------------------------------------------------------------------
 
     def step(self) -> None:
-        """Execute one period of bank behaviour.
+        """Work out the profit of the period, and keep what the capital still needs.
 
-        1. Set lending rate based on policy rate and risk.
-        2. Calculate interest income/expense.
-        3. Update profit and capital.
+        When a firm fails, the bank gets back the collateral that it asked for.
         """
-        self._set_lending_rate(policy_rate=self._policy_rate)
-        self._calculate_income()
-        self._update_capital()
+        earned = self._margin() * (1.0 - self.config.bank_behavior.running_costs)
+        lost = 1.0 - self.config.credit_market.collateral_requirement
+        self.profit = earned - lost * self.non_performing_loans
+        kept = min(self.profit, max(self.target_capital - self.capital, 0.0))
+        self.capital += kept
+        self.retained = kept + self.non_performing_loans
 
     def set_policy_rate(self, rate: float) -> None:
         """Update the lending rate using a new policy rate.
@@ -122,17 +143,16 @@ class Bank(EconomyAgent):
         npl_ratio = self.non_performing_loans / self.loans if self.loans > 0 else 0.0
         self.interest_rate = policy_rate + markup + risk * npl_ratio
 
-    def _calculate_income(self) -> None:
-        """Calculate interest income and expense for the period."""
-        self._interest_income = self.interest_rate * self.loans
-        deposit_rate = max(self.interest_rate - 0.02, 0.0)
-        self._interest_expense = deposit_rate * self.deposits
+    def _margin(self) -> float:
+        """Return the part of the period's interest that does not go to savers.
 
-    def _update_capital(self) -> None:
-        """Update profit and capital after the period."""
-        provisions = self.non_performing_loans * 0.5
-        self.profit = self._interest_income - self._interest_expense - provisions
-        self.capital += self.profit
+        Banks insure themselves against changes in rates, so a fixed-rate mortgage
+        earns the same margin after the policy rate has changed.
+        """
+        on_loans = (self.interest_rate - self._policy_rate) * self.loans
+        paying = self.mortgage_book - self.mortgage_npl
+        on_mortgages = self.config.mortgage.mortgage_spread * paying
+        return (on_loans + on_mortgages) / PERIODS_PER_YEAR
 
     # ------------------------------------------------------------------
     # Lending interface used by the credit market
@@ -144,6 +164,7 @@ class Bank(EconomyAgent):
         borrower_equity: float,
         borrower_revenue: float,
         rng: np.random.Generator | None = None,
+        borrower_debt: float = 0.0,
     ) -> bool:
         """Decide whether to extend a loan.
 
@@ -162,6 +183,8 @@ class Bank(EconomyAgent):
             borrower_equity: Borrower's equity / net assets.
             borrower_revenue: Borrower's revenue.
             rng: Optional random number generator for noisy scoring.
+            borrower_debt: What the borrower owes already. The equity and revenue have
+                to be enough for all of it.
 
         Returns:
             True if the loan is approved.
@@ -169,12 +192,13 @@ class Bank(EconomyAgent):
         if not self.meets_capital_requirement:
             return False
 
-        collateral_req = 0.5
+        collateral_req = self.config.credit_market.collateral_requirement
         threshold = self.config.bank_behavior.lending_threshold
         noise_std = self.config.bank_behavior.credit_score_noise_std
 
         if borrower_revenue <= 0:
             return False
+        amount += borrower_debt
 
         if noise_std > 0 and rng is not None:
             # Bounded rationality: composite score with Gaussian noise
@@ -204,17 +228,17 @@ class Bank(EconomyAgent):
         Returns:
             The interest rate on the loan.
         """
-        self.loans += amount
-        self.deposits += amount  # loan creates a deposit
+        self.loans += amount  # and with it, a deposit
         return self.interest_rate
 
-    def record_default(self, amount: float) -> None:
-        """Record a loan default.
+    def write_off(self, amount: float) -> None:
+        """Take the loans of firms that failed in this period off the books.
 
         Args:
-            amount: The defaulted loan amount.
+            amount: What they owed.
         """
-        self.non_performing_loans += amount
+        self.non_performing_loans = amount
+        self.loans = max(self.loans - amount, 0.0)
 
     def record_repayment(self, amount: float) -> None:
         """Record a loan repayment.
@@ -342,7 +366,6 @@ class Bank(EconomyAgent):
 
         self.mortgage_book += loan_amount
         self.mortgage_count += 1
-        self.deposits += loan_amount  # loan creates deposit
         return mortgage
 
     def assess_foreclosure(self, mortgage: Mortgage) -> bool:

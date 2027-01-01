@@ -164,7 +164,8 @@ behavior:
     base_interest_markup: 0.02  # Markup over policy rate for loans
     risk_premium_sensitivity: 0.05  # How risk affects interest rates
     lending_threshold: 0.3  # Minimum debt service coverage ratio
-    capital_buffer: 0.02  # Buffer above regulatory minimum
+    capital_buffer: 0.02  # Capital that banks aim for on top of the requirement
+    running_costs: 0.54  # Share of the interest margin (UK banks, 2023-24)
     # Bounded rationality: noisy composite credit scoring (Gabaix 2014)
     credit_score_noise_std: 0.0  # Std dev of credit score noise (0 = off)
     mortgage:
@@ -177,6 +178,8 @@ behavior:
       mortgage_risk_weight: 0.35  # Basel standardised for UK residential
       foreclosure_threshold: 3  # Months in arrears before foreclosure
       mortgage_spread: 0.015  # Spread over Bank Rate for mortgage pricing
+      initial_holders: 0.46  # Owners with a mortgage at the start (EHS 2023-24: 30% of 65%)
+      initial_loan_to_income: 3.3  # Size of these mortgages when new (ONS, 2024)
 
 # Market mechanisms
 markets:
@@ -191,11 +194,11 @@ markets:
     matching_efficiency: 0.6  # Efficiency of job matching process
     separation_rate: 0.025  # Exogenous job separation rate (≈ 10 % annual at quarterly freq)
     phillips_curve_slope: -0.5  # Wage response to unemployment gap
+    pay_growth: 0.005  # Rise in pay and rents per quarter: 2% a year, like the inflation target
 
   credit:
     rationing: true  # Whether credit rationing can occur
     collateral_requirement: 0.5  # Required collateral as fraction of loan
-    default_rate_base: 0.01  # Base default probability
 
   housing:
     search_intensity: 10  # Properties visited per buyer per period

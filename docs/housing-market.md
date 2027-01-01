@@ -211,16 +211,21 @@ the settings above among the settings. See
 ### What Moves House Prices
 
 Average change in house prices compared with an unchanged economy, over 16 pairs of runs. The
-mortgage rate is otherwise held at 3.5%:
+change comes after five years, and the mortgage rate is otherwise held at 3.5%. Differences
+of less than 2 points can be chance:
 
 | Change | After 1 year | After 3 years | After 7 years |
 |---|---:|---:|---:|
-| Mortgage rate 5% | −1% | −7% | −13% |
+| Mortgage rate 5% | −1% | −1% | −1% |
 | Mortgage rate 8% | −5% | −17% | −33% |
-| Loans up to 3 × income, not 4.5 | −2% | −7% | −12% |
-| Loans up to 75% of the value, not 90% | −1% | −2% | −2% |
-| Transaction costs 10%, not 5% | 0% | −1% | −2% |
-| Pay 10% higher | +1% | +4% | +10% |
+| Loans up to 3 × income, not 4.5 | −3% | −7% | −11% |
+| Loans up to 75% of the value, not 90% | −2% | −3% | −5% |
+| Transaction costs 10%, not 5% | −1% | −1% | −1% |
+| Pay 10% higher | 0% | +3% | +7% |
+
+People want to buy while owning costs less than renting. Rents rise with pay, so a mortgage
+rate of 5% puts few of them off, but one of 6.5% lowers prices by 17% after 7 years. If pay
+and rents do not rise (`pay_growth` of 0), 5% is enough to lower them by 13%.
 
 ### Historical Simulation
 
@@ -230,17 +235,17 @@ Averages of 20 runs before the fixes and 32 now:
 
 | 2013–2024 | Before the fixes | Now | Actual |
 |---|---:|---:|---:|
-| Average price in 2024 ÷ 2013 | 0.98 | 1.54 | 1.63 |
-| Typical error in the price (RMSE) | 37% | 8% | |
+| Average price in 2024 ÷ 2013 | 0.98 | 1.51 | 1.63 |
+| Typical error in the price (RMSE) | 37% | 9% | |
 
-Single runs differ a lot: their typical error lies between 3% and 19%.
+Single runs differ a lot: their typical error lies between 4% and 17%.
 
 The run starts from the real price in 2013. No setting was fitted to the later ones, and
 the long-run rise follows from pay.
 
 **It gets the long-run rise right, but not the timing:**
 
-- Growth from year to year does not follow the real one (correlation −0.2). Real prices
+- Growth from year to year does not follow the real one (correlation 0.0). Real prices
   rose fastest in 2013–2016 and stalled in 2023. The simulated ones rise steadily.
 - Sales barely change. The real market had a rush in 2021, when stamp duty was cut, and a
   slump in 2023.
@@ -270,9 +275,9 @@ errors = np.sqrt((gap**2).mean(axis=1)) / np.mean(scenario.actual_hpi)
 - **Home ownership cannot change.** Only owner-occupiers and banks sell. Each sale makes one
   owner a renter and one renter an owner, so the share stays at 64%. Do not use the model to
   study ownership.
-- **Prices drift upwards** by about a quarter in 20 years, even if pay does not rise, because
-  savings build up. The size depends on `search_share`: none at 0.03, 40% in 15 years at 0.1.
-- Owners start without mortgages, and there is one national market.
+- **Prices drift upwards** by about a fifth in 20 years, even if pay does not rise, because
+  savings build up. The size depends on `search_share`.
+- There is one national market.
 - Everyone gets an equal part of rents and profits, so there are no landlords.
 
 ### Calibration from Live Data
@@ -336,6 +341,8 @@ prop_config, market_config = calibrate_housing()
 | `mortgage_risk_weight` | 0.35 | Basel risk weight for mortgage assets |
 | `foreclosure_threshold` | 3 months | Arrears before foreclosure |
 | `mortgage_spread` | 1.5% | Spread over policy rate |
+| `initial_holders` | 46% | Share of owners who start with a mortgage |
+| `initial_loan_to_income` | 3.3× | Size of those mortgages when they were new |
 
 ## Simulation Output
 

@@ -7,7 +7,7 @@ the period-by-period execution loop described in the design document.
 from __future__ import annotations
 
 from dataclasses import dataclass, field, fields, replace
-from itertools import chain
+from itertools import chain, cycle
 from typing import TYPE_CHECKING, TypedDict, Unpack
 
 import numpy as np
@@ -22,6 +22,7 @@ from companies_house_abm.abm.agents.household import Household
 from companies_house_abm.abm.assets.property import Property
 from companies_house_abm.abm.base import ConfiguredModel, as_series
 from companies_house_abm.abm.config import (
+    MONTHS_PER_PERIOD,
     PERCENTILES,
     PERIODS_PER_YEAR,
     FirmProfile,
@@ -193,7 +194,7 @@ class Simulation(ConfiguredModel[ModelConfig]):
             loan_limit: How much people can borrow for their income.
             max_loan_to_value: Largest mortgage as a share of the price.
             mortgage_rate: Mortgage rate from real data. With ``None``, banks set it.
-            pay_growth: Rise in all pay and rents per quarter, from outside the model.
+            pay_growth: Rise in all pay and rents per quarter.
             buyer_search: Part of the households that want to buy which looks for a
                 home in a quarter.
         """
@@ -235,7 +236,7 @@ class Simulation(ConfiguredModel[ModelConfig]):
 
         # Conditions from outside the model
         self.mortgage_rate = mortgage_rate or Timeline(None)
-        self.pay_growth = pay_growth or Timeline(0.0)
+        self.pay_growth = pay_growth or Timeline(config.labor_market.pay_growth)
         self.buyer_search = buyer_search or Timeline(self.housing_market.search_share)
 
         self.current_period: int = 0
@@ -383,24 +384,15 @@ class Simulation(ConfiguredModel[ModelConfig]):
             ]
 
         # --- Banks ---
-        if cfg.banks.count > 0:
-            bank_capital = self.rng.lognormal(np.log(1e9), 0.5, size=cfg.banks.count)
-            self.banks = [
-                self._attach_model(
-                    Bank(
-                        model=self,
-                        capital=float(bank_capital[i]),
-                        reserves=float(bank_capital[i] * 0.1),
-                    )
-                )
-                for i in range(cfg.banks.count)
-            ]
+        self.banks = [self._attach_model(Bank(self)) for _ in range(cfg.banks.count)]
 
         # --- Initial employment: assign some households to firms ---
         self._initial_employment()
 
-        # --- Initial housing: create properties and assign tenure ---
+        # --- Initial housing: create properties, assign tenure and mortgages ---
         self._initial_housing()
+        if self.banks:
+            self._initial_mortgages()
 
         # --- Wire markets ---
         self.goods_market.set_agents(self.firms, self.households, self.government)
@@ -557,6 +549,49 @@ class Simulation(ConfiguredModel[ModelConfig]):
             if prop.owner_id is None and not prop.is_rented:
                 prop.list_for_sale(initial_markup=markup)
 
+    def _initial_mortgages(self) -> None:
+        """Give some of the owners a mortgage, and banks the capital that they aim for.
+
+        The owners took them out at any time within the last term, so some have
+        repaid almost all of it.
+        """
+        cfg = self.config.mortgage
+        homes = {prop.property_id: prop for prop in self.properties}
+        owners = [hh for hh in self.households if hh.tenure == "owner_occupier"]
+        holders = self.rng.permutation(len(owners))[
+            : round(cfg.initial_holders * len(owners))
+        ]
+        ages = self.rng.integers(cfg.default_term_months, size=len(holders))
+        for bank in self.banks:
+            bank.set_mortgage_rate(
+                self.central_bank.policy_rate, observed=self.mortgage_rate.at(0)
+            )
+        for i, age, bank in zip(holders, ages, cycle(self.banks), strict=False):
+            owner = owners[i]
+            home = homes[owner.property_id]
+            income = PERIODS_PER_YEAR * owner.wage
+            loan = min(
+                cfg.initial_loan_to_income * income, cfg.max_ltv * home.market_value
+            )
+            if loan <= 0:
+                continue
+            owner.mortgage = bank.originate_mortgage(
+                borrower_id=str(owner.unique_id),
+                property_id=home.property_id,
+                loan_amount=loan,
+                property_value=home.market_value,
+                annual_income=income,
+                period=-int(age) // MONTHS_PER_PERIOD,
+            )
+            for _ in range(age):
+                owner.mortgage.amortize()
+            owner.update_housing_wealth(home.market_value)
+            self.mortgages.append(owner.mortgage)
+        self._update_mortgages()
+        for bank in self.banks:
+            bank.capital = bank.target_capital
+            bank.reserves = self.config.banks.reserve_requirement * bank.deposits
+
     def _process_foreclosures(self) -> int:
         """Banks assess mortgages in arrears and foreclose if needed.
 
@@ -678,6 +713,7 @@ class Simulation(ConfiguredModel[ModelConfig]):
         for firm in self.firms:
             firm.wage_rate *= 1.0 + growth
             firm.wage_bill *= 1.0 + growth
+        self.labor_market.average_wage *= 1.0 + growth  # for offers to new workers
 
     def _period_step(self) -> PeriodRecord:
         """Execute a single period of the simulation.
@@ -696,10 +732,10 @@ class Simulation(ConfiguredModel[ModelConfig]):
         10. Housing market clears (bilateral matching).
         11. Government spending.
         12. Goods market clears.
-        13. Tax collection, then profits, rents and interest are paid to owners.
-        14. Government ends period (compute deficit/debt) and plans the next one.
-        15. Central bank observes inflation, output gap, house prices.
-        16. Banks step (accounting).
+        13. Banks work out their profit and what they keep of it.
+        14. Tax collection, then profits, rents and interest are paid to owners.
+        15. Government ends period (compute deficit/debt) and plans the next one.
+        16. Central bank observes inflation, output gap, house prices.
 
         Returns:
             A :class:`PeriodRecord` for this period.
@@ -805,7 +841,10 @@ class Simulation(ConfiguredModel[ModelConfig]):
         gdp = goods_state["total_sales"]
         self.government.gdp_estimate = gdp
 
-        # 13. Tax collection
+        # 13. Bank step
+        banks.do("step")
+
+        # 14. Tax collection
         paid_out = 0.0
         for firm in self.firms:
             if firm.profit > 0 and not firm.bankrupt:
@@ -820,21 +859,20 @@ class Simulation(ConfiguredModel[ModelConfig]):
         # The model does not say who owns firms, rented homes and banks, so every
         # household gets an equal part of their income, to spend next period.
         paid_out += sum(hh.rent_and_interest for hh in self.households)
+        paid_out += self.credit_market.interest_paid
+        paid_out -= sum(bank.retained for bank in self.banks)
         for hh in self.households:
             hh.dividends = paid_out / len(self.households)
 
-        # 14. Government ends period
+        # 15. Government ends period
         self.government.end_period()
         self.government.step()
 
-        # 15. Central bank observes
+        # 16. Central bank observes
         self.central_bank.update_observations(
             inflation=goods_state["inflation"],
             output_gap=0.0,  # simplified: no potential GDP estimation yet
         )
-
-        # 16. Bank step
-        banks.do("step")
 
         # Record
         bankruptcies = len(firms.select(lambda firm: firm.bankrupt))

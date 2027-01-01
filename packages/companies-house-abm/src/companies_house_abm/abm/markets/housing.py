@@ -20,6 +20,8 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from companies_house_abm.abm.agents.bank import Bank
+from companies_house_abm.abm.agents.household import Household
 from companies_house_abm.abm.config import (
     MONTHS_PER_PERIOD,
     PERIODS_PER_YEAR,
@@ -29,13 +31,9 @@ from companies_house_abm.abm.markets.base import BaseMarket
 from companies_house_abm.abm.rules import FlatTax, largest_purchase
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from typing import Any
 
-    from numpy.random import Generator
-
-    from companies_house_abm.abm.agents.bank import Bank
-    from companies_house_abm.abm.agents.household import Household
-    from companies_house_abm.abm.assets.mortgage import Mortgage
     from companies_house_abm.abm.assets.property import Property
     from companies_house_abm.abm.base import ConfiguredModel
     from companies_house_abm.abm.rules import Tax
@@ -56,8 +54,15 @@ class HousingMarket(BaseMarket[ModelConfig]):
     5. Revalues all homes and records aggregate statistics.
     """
 
-    def __init__(self, model: ConfiguredModel[ModelConfig]) -> None:
+    def __init__(
+        self,
+        model: ConfiguredModel[ModelConfig],
+        properties: Sequence[Property] = (),
+    ) -> None:
+        """Create a market for *properties*."""
         super().__init__(model)
+        self._properties = properties
+        self._period: int = 0
 
         #: What buyers pay on top of the price: stamp duty and other costs
         self.stamp_duty: Tax = FlatTax(self.config.housing_market.transaction_cost)
@@ -65,7 +70,7 @@ class HousingMarket(BaseMarket[ModelConfig]):
         self.search_share: float = self.config.housing_market.search_share
 
         # Aggregate state
-        self.average_price: float = 285_000.0
+        self.average_price = self._average_value() if properties else 285_000.0
         self.transactions: int = 0
         self.listings: int = 0
         self.months_supply: float = 0.0
@@ -80,33 +85,6 @@ class HousingMarket(BaseMarket[ModelConfig]):
         lookback = self.config.housing_market.expectation_lookback
         self._price_history: list[float] = [self.average_price] * lookback
 
-        # References (set via set_agents)
-        self._properties: list[Property] = []
-        self._households: list[Household] = []
-        self._banks: list[Bank] = []
-        self._mortgages: list[Mortgage] = []
-        self._rng: np.random.Generator = np.random.default_rng(42)
-        self._period: int = 0
-
-    def set_agents(
-        self,
-        properties: list[Property],
-        households: list[Household],
-        banks: list[Bank],
-        mortgages: list[Mortgage],
-        rng: np.random.Generator | None = None,
-    ) -> None:
-        """Register agent populations with the market."""
-        self._properties = properties
-        self._households = households
-        self._banks = banks
-        self._mortgages = mortgages
-        if rng is not None:
-            self._rng = rng
-        if properties:
-            self.average_price = self._average_value()
-            self._price_history = [self.average_price] * len(self._price_history)
-
     def set_period(self, period: int) -> None:
         """Update the current period counter."""
         self._period = period
@@ -115,7 +93,7 @@ class HousingMarket(BaseMarket[ModelConfig]):
     # Market clearing
     # ------------------------------------------------------------------
 
-    def clear(self, rng: Generator | None = None) -> dict[str, Any]:  # noqa: ARG002
+    def clear(self) -> dict[str, Any]:
         """Execute one period of the housing market.
 
         Returns:
@@ -128,8 +106,9 @@ class HousingMarket(BaseMarket[ModelConfig]):
 
         # Phase 2: Collect buyers.  Few of the households that want to buy look for a
         # home in the same period (moving costs, information, life events).
-        willing = [hh for hh in self._households if hh.wants_to_buy and hh.wealth > 0]
-        looking = self._rng.random(len(willing)) < self.search_share
+        households = self.model.agents_of_type(Household)
+        willing = [hh for hh in households if hh.wants_to_buy and hh.wealth > 0]
+        looking = self.model.rng.random(len(willing)) < self.search_share
         buyers = [hh for hh, looks in zip(willing, looking, strict=True) if looks]
 
         # Phase 3: Collect listings
@@ -163,7 +142,7 @@ class HousingMarket(BaseMarket[ModelConfig]):
                 prop.months_listed = MONTHS_PER_PERIOD
                 continue
             if prop.months_listed >= self.config.housing_market.max_months_listed:
-                owner = self._find_household(prop.owner_id)
+                owner = prop.owner
                 if owner and owner.property_id == prop.property_id:
                     prop.delist()
                     owner.wants_to_sell = False
@@ -184,13 +163,14 @@ class HousingMarket(BaseMarket[ModelConfig]):
         lending = 0.0
 
         # Terms that the most generous bank offers, for each pound of income
-        lenders = [bank for bank in self._banks if bank.meets_capital_requirement]
+        banks = self.model.agents_of_type(Bank)
+        lenders = [bank for bank in banks if bank.meets_capital_requirement]
         loan_per_income = max((bank.max_loan(1.0) for bank in lenders), default=0.0)
         max_ltv = max((bank.max_ltv for bank in lenders), default=0.0)
 
         # Shuffle buyers for fairness
         buyer_indices = list(range(len(buyers)))
-        self._rng.shuffle(buyer_indices)
+        self.model.rng.shuffle(buyer_indices)
 
         for idx in buyer_indices:
             buyer = buyers[idx]
@@ -205,7 +185,9 @@ class HousingMarket(BaseMarket[ModelConfig]):
                 continue
 
             n_visit = min(self.config.housing_market.search_intensity, len(affordable))
-            visited = self._rng.choice(len(affordable), size=n_visit, replace=False)
+            visited = self.model.rng.choice(
+                len(affordable), size=n_visit, replace=False
+            )
 
             # Buyers take the best home that they can afford, not the best bargain
             best = max((affordable[i] for i in visited), key=lambda p: p.market_value)
@@ -228,7 +210,7 @@ class HousingMarket(BaseMarket[ModelConfig]):
         """
         income = PERIODS_PER_YEAR * buyer.expected_income
         config = self.config.housing_market
-        spread = self._rng.normal(0.0, config.desired_price_spread)
+        spread = self.model.rng.normal(0.0, config.desired_price_spread)
         return config.desired_price_to_income * income * float(np.exp(spread))
 
     def _budget(self, savings: float, max_loan: float, max_ltv: float) -> float:
@@ -259,23 +241,17 @@ class HousingMarket(BaseMarket[ModelConfig]):
             if bank is None:
                 return None
 
-            mortgage = bank.originate_mortgage(
-                borrower_id=str(buyer.unique_id),
+            buyer.mortgage = bank.originate_mortgage(
+                borrower=buyer,
                 property_id=prop.property_id,
                 loan_amount=loan_needed,
                 property_value=sale_price,
                 annual_income=annual_income,
                 period=self._period,
             )
-            self._mortgages.append(mortgage)
-            buyer.mortgage = mortgage
 
-        seller = self._find_household(prop.owner_id)
-        prop.sell(
-            new_owner_id=str(buyer.unique_id),
-            sale_price=sale_price,
-            period=self._period,
-        )
+        seller = prop.owner
+        prop.sell(new_owner=buyer, sale_price=sale_price, period=self._period)
 
         # Update buyer state
         rent = buyer.rent
@@ -298,7 +274,6 @@ class HousingMarket(BaseMarket[ModelConfig]):
             # The sale pays off the mortgage.  The seller owes any shortfall.
             if seller.mortgage and seller.mortgage.property_id == prop.property_id:
                 seller.wealth -= seller.mortgage.outstanding
-                self._mortgages.remove(seller.mortgage)
                 seller.mortgage = None
 
         return loan_needed
@@ -311,21 +286,11 @@ class HousingMarket(BaseMarket[ModelConfig]):
     ) -> Bank | None:
         """Find a bank willing to approve a mortgage."""
         # Try banks in random order
-        bank_indices = list(range(len(self._banks)))
-        self._rng.shuffle(bank_indices)
-        for idx in bank_indices:
-            bank = self._banks[idx]
+        banks = self.model.agents_of_type(Bank).to_list()
+        self.model.rng.shuffle(banks)
+        for bank in banks:
             if bank.evaluate_mortgage(annual_income, deposit, property_value):
                 return bank
-        return None
-
-    def _find_household(self, agent_id: str | None) -> Household | None:
-        """Look up a household by unique_id (as string)."""
-        if agent_id is None:
-            return None
-        for hh in self._households:
-            if str(hh.unique_id) == agent_id:
-                return hh
         return None
 
     # ------------------------------------------------------------------
@@ -353,12 +318,13 @@ class HousingMarket(BaseMarket[ModelConfig]):
         self.months_supply = months / transactions if transactions else float(months)
 
         # Homeownership rate
-        if self._households:
-            owners = sum(1 for hh in self._households if hh.tenure == "owner_occupier")
-            self.homeownership_rate = owners / len(self._households)
+        households = self.model.agents_of_type(Household)
+        if households:
+            owners = sum(1 for hh in households if hh.tenure == "owner_occupier")
+            self.homeownership_rate = owners / len(households)
 
         # Price to income
-        wages = [hh.wage for hh in self._households if hh.employed and hh.wage > 0]
+        wages = [hh.wage for hh in households if hh.employed and hh.wage > 0]
         if wages:
             annual_income = PERIODS_PER_YEAR * sum(wages) / len(wages)
             self.price_to_income = self.average_price / annual_income

@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from companies_house_abm.abm.config import MONTHS_PER_PERIOD
+
+if TYPE_CHECKING:
+    from companies_house_abm.abm.agents.household import Household
 
 
 @dataclass
@@ -32,7 +36,7 @@ class Property:
     last_transaction_period: int = -1  # not sold yet
 
     # Ownership
-    owner_id: str | None = None  # household agent_id, None if vacant
+    owner: Household | None = field(default=None, repr=False)  # None if vacant
     on_market: bool = False
     asking_price: float = 0.0
     months_listed: int = 0
@@ -40,7 +44,7 @@ class Property:
     # Rental
     rental_value: float = 1_000.0  # monthly rent (GBP)
     is_rented: bool = False
-    tenant_id: str | None = None
+    tenant: Household | None = field(default=None, repr=False)
 
     def list_for_sale(self, initial_markup: float = 0.05) -> None:
         """Put the property on the market at a markup above market value."""
@@ -59,21 +63,21 @@ class Property:
         self.asking_price = 0.0
         self.months_listed = 0
 
-    def sell(self, new_owner_id: str, sale_price: float, period: int) -> None:
+    def sell(self, new_owner: Household, sale_price: float, period: int) -> None:
         """Record a sale transaction.
 
         ``market_value`` is not set to ``sale_price``: one seller's luck says
         little about the home.  The housing market revalues all homes together,
         by how far the sales of a period were above or below their values.
         """
-        self.owner_id = new_owner_id
+        self.owner = new_owner
         self.last_transaction_price = sale_price
         self.last_transaction_period = period
         self.on_market = False
         self.asking_price = 0.0
         self.months_listed = 0
         self.is_rented = False
-        self.tenant_id = None
+        self.tenant = None
 
     def get_state(self) -> dict[str, object]:
         """Return property state for logging/analysis."""
@@ -86,6 +90,6 @@ class Property:
             "asking_price": self.asking_price,
             "months_listed": self.months_listed,
             "is_rented": self.is_rented,
-            "owner_id": self.owner_id,
-            "tenant_id": self.tenant_id,
+            "owner_id": self.owner.unique_id if self.owner else None,
+            "tenant_id": self.tenant.unique_id if self.tenant else None,
         }

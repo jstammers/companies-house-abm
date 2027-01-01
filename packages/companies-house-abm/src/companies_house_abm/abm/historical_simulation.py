@@ -187,7 +187,6 @@ class HistoricalSimulation:
             **changed,
         }
         self._sim = Simulation(config, **rules)
-        self._sim.initialize_agents()
 
     def _calibrate_initial_conditions(self, cfg: ModelConfig) -> ModelConfig:
         """Set initial config to match the scenario's start quarter."""

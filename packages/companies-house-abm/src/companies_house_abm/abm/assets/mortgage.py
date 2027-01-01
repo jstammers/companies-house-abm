@@ -4,23 +4,27 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from companies_house_abm.abm.config import MONTHS_PER_PERIOD
+
+if TYPE_CHECKING:
+    from companies_house_abm.abm.agents.bank import Bank
+    from companies_house_abm.abm.agents.household import Household
 
 
 @dataclass
 class Mortgage:
     """A mortgage loan linking a borrower (household) to a lender (bank).
 
-    Both the :class:`Bank` and :class:`Household` reference this object by
-    its ``mortgage_id``.  The canonical collection of active mortgages is
-    maintained by the :class:`HousingMarket`.
+    The household holds it, as its ``mortgage``, until it is paid off or the home is
+    sold.
     """
 
     # Identity
     mortgage_id: str = field(default_factory=lambda: str(uuid.uuid4()))
-    borrower_id: str = ""
-    lender_id: str = ""
+    borrower: Household | None = field(default=None, repr=False)
+    lender: Bank | None = field(default=None, repr=False)
     property_id: str = ""
 
     # Loan terms
@@ -103,8 +107,8 @@ class Mortgage:
         """Return mortgage state for logging/analysis."""
         return {
             "mortgage_id": self.mortgage_id,
-            "borrower_id": self.borrower_id,
-            "lender_id": self.lender_id,
+            "borrower_id": self.borrower.unique_id if self.borrower else None,
+            "lender_id": self.lender.unique_id if self.lender else None,
             "property_id": self.property_id,
             "outstanding": self.outstanding,
             "interest_rate": self.interest_rate,

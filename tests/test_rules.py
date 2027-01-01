@@ -56,9 +56,7 @@ SMALL_UK = UKEconomyConfig(n_households=500, n_firms=50)
 def _simulation(
     config: ModelConfig = SMALL, **rules: Unpack[EconomyRules]
 ) -> Simulation:
-    simulation = Simulation(config, **rules)
-    simulation.initialize_agents()
-    return simulation
+    return Simulation(config, **rules)
 
 
 class TestTimeline:
@@ -317,7 +315,7 @@ class TestSimulation:
 def test_haircuts_can_be_held() -> None:
     config = FinancialMarketConfig()
     rule = Timeline(usual_haircuts(config.margin)).during(3, 5, HeldHaircuts())
-    simulation = FinancialSimulation.from_config(config, haircut_rule=rule)
+    simulation = FinancialSimulation(config, haircut_rule=rule)
     haircuts = [r.mean_haircut for r in simulation.run(6).records]
     assert haircuts[2] == haircuts[3] == haircuts[4]
     assert len({haircuts[0], haircuts[1], haircuts[2], haircuts[5]}) == 4

@@ -108,7 +108,6 @@ from companies_house_abm.abm import Simulation, load_config
 
 config = load_config()  # reads config/model_parameters.yml
 sim = Simulation(config)
-sim.initialize_agents()
 result = sim.run(periods=60)
 
 # Access housing market results

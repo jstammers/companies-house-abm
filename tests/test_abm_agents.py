@@ -221,7 +221,7 @@ class TestHousehold:
             wealth=5000.0,
             mpc=0.9,
             employed=True,
-            employer_id="f1",
+            employer=Firm(_model()),
             wage=1000.0,
         )
         assert hh.employed is True
@@ -246,17 +246,18 @@ class TestHousehold:
         assert hh.consumption >= 0
 
     def test_become_employed(self):
-        hh = Household(_model())
-        hh.become_employed("firm_1", 2000.0)
+        hh, firm = Household(_model()), Firm(_model())
+        hh.become_employed(firm, 2000.0)
         assert hh.employed is True
-        assert hh.employer_id == "firm_1"
+        assert hh.employer is firm
+        assert hh.get_state()["employer_id"] == firm.unique_id
         assert hh.wage == 2000.0
 
     def test_become_unemployed(self):
-        hh = Household(_model(), employed=True, employer_id="f1", wage=1000.0)
+        hh = Household(_model(), employed=True, employer=Firm(_model()), wage=1000.0)
         hh.become_unemployed()
         assert hh.employed is False
-        assert hh.employer_id is None
+        assert hh.employer is None
         assert hh.wage == 0.0
 
     def test_is_searching_unemployed_deterministic(self):

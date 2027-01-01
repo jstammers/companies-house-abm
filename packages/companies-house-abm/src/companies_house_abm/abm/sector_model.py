@@ -37,8 +37,7 @@ from companies_house_abm.abm.model import Simulation
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from companies_house_abm.abm.agents.government import Government
-    from companies_house_abm.abm.agents.household import Household
+    from companies_house_abm.abm.base import ConfiguredModel
     from companies_house_abm.abm.config import ModelConfig
     from companies_house_abm.abm.model import EconomyRules
 
@@ -208,18 +207,13 @@ class SectorGoodsMarket(GoodsMarket):
     sector is sold out do they spend the rest elsewhere.
     """
 
-    def set_agents(
-        self,
-        firms: list[Firm],
-        households: list[Household],
-        government: Government | None = None,
-    ) -> None:
-        """Register the agents, and take the firms' sales as the wishes of buyers."""
-        super().set_agents(firms, households, government)
-        self._budget = {firm.unique_id: firm.turnover for firm in firms}
+    def __init__(self, model: ConfiguredModel[ModelConfig]) -> None:
+        """Take the sales of the model's firms as the wishes of buyers."""
+        super().__init__(model)
+        self._budget = {firm: firm.turnover for firm in model.agents_of_type(Firm)}
 
     def _preferences(self, firms: list[Firm]) -> np.ndarray:
-        return np.array([self._budget[firm.unique_id] for firm in firms])
+        return np.array([self._budget[firm] for firm in firms])
 
 
 class SectorSimulation(Simulation):
@@ -228,16 +222,12 @@ class SectorSimulation(Simulation):
     def __init__(
         self, config: ModelConfig | None = None, **rules: Unpack[EconomyRules]
     ) -> None:
-        """Create a simulation without agents. See :class:`Simulation`."""
+        """Create a simulation that is ready to run. See :class:`Simulation`."""
         super().__init__(config, **rules)
         self.goods_market = SectorGoodsMarket(self)
-
-    def initialize_agents(self) -> None:
-        """Create the agents, with accounts that match each other."""
-        super().initialize_agents()
         self._balance_accounts()
 
-    def _initial_firms(self) -> list[Firm]:
+    def _create_firms(self) -> None:
         """Scale the sectors down to as many jobs as there are households.
 
         Firms buy nothing from each other, so the margin of each is all of its output
@@ -246,7 +236,6 @@ class SectorSimulation(Simulation):
         households = self.config.households
         pay = households.income_mean / PERIODS_PER_YEAR
         workforce = sum(profile.employees for profile in SECTOR_PROFILES.values())
-        firms = []
         for profile in SECTOR_PROFILES.values():
             share = profile.employees / workforce
             employees = max(round(households.count * share), 1)
@@ -254,20 +243,17 @@ class SectorSimulation(Simulation):
             wage_bill = employees * pay
             markup = scale * profile.quarterly_turnover / wage_bill - 1
             markup = max(markup, MIN_MARKUP)
-            firms.append(
-                Firm(
-                    self,
-                    sector=profile.name,
-                    employees=employees,
-                    wage_bill=wage_bill,
-                    turnover=wage_bill * (1 + markup),
-                    capital=scale * profile.capital,
-                    cash=scale * profile.cash,
-                    equity=scale * profile.equity,
-                    markup=markup,
-                )
+            Firm(
+                self,
+                sector=profile.name,
+                employees=employees,
+                wage_bill=wage_bill,
+                turnover=wage_bill * (1 + markup),
+                capital=scale * profile.capital,
+                cash=scale * profile.cash,
+                equity=scale * profile.equity,
+                markup=markup,
             )
-        return firms
 
     def _balance_accounts(self) -> None:
         """Let households and the government buy exactly what the firms make.
@@ -369,9 +355,7 @@ def create_sector_representative_simulation(
         ),
     )
 
-    sim = SectorSimulation(cfg, **rules)
-    sim.initialize_agents()
-    return sim
+    return SectorSimulation(cfg, **rules)
 
 
 def simulate(

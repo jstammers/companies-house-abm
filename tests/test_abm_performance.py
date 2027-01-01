@@ -130,7 +130,6 @@ def _time_python(n_firms: int, n_households: int, n_banks: int, periods: int) ->
 
     cfg = _build_python_config(n_firms, n_households, n_banks)
     sim = Simulation(cfg)
-    sim.initialize_agents()
 
     t0 = time.perf_counter()
     sim.run(periods=periods, collect_micro=False)

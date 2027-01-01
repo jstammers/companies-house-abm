@@ -132,6 +132,43 @@ sales, give or take a fifth in a single quarter.
   from each other. The model cannot say which sector gains or loses.
 - The [limits of the whole economy](uk-economy.md#why-not-the-earlier-model) apply here too.
 
+## How a model is put together
+
+The models build on [Mesa](https://mesa.readthedocs.io/), which creates the agents and keeps
+the only list of them. A model creates its agents, and then the markets in which they trade:
+
+```python
+from companies_house_abm.abm.agents.firm import Firm
+from companies_house_abm.abm.agents.household import Household
+from companies_house_abm.abm.base import ConfiguredModel
+from companies_house_abm.abm.config import ModelConfig
+from companies_house_abm.abm.markets.labor import LaborMarket
+
+
+class JobMarket(ConfiguredModel[ModelConfig]):
+    """An economy in which people only look for work."""
+
+    def __init__(self, config: ModelConfig, seed: int = 0) -> None:
+        super().__init__(config, seed=seed)
+        firms = Firm.create_agents(self, 10, employees=1, wage_bill=9_000.0)
+        firms.set("vacancies", 20)
+        Household.create_agents(self, 250)
+        self.labor_market = LaborMarket(self)
+
+    def step(self) -> None:
+        self.labor_market.clear()
+```
+
+- **Settings and random numbers** come from the model. Agents and markets read both there.
+- **Markets find their agents** with `model.agents_of_type(Firm)`, which includes types
+  derived from `Firm`. Agents take part from the moment they are created until
+  `agent.remove()`.
+- **Agents refer to each other directly**: `household.employer` is a firm, and
+  `mortgage.lender` a bank. Homes are not agents, so the housing market gets a list of them.
+
+`agents_of_type` returns a Mesa `AgentSet`. Go through it with a loop, or call `.to_list()`
+to pick agents by their position.
+
 ## Within-Period Sequence
 
 Each simulation period follows this 16-step sequence:

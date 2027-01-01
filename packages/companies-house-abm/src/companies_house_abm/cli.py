@@ -283,7 +283,6 @@ def run_simulation(
     )
 
     sim = Simulation(cfg)
-    sim.initialize_agents()
     typer.echo(
         f"Agents initialised: {len(sim.firms)} firms, "
         f"{len(sim.households)} households, "

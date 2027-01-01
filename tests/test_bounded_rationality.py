@@ -4,7 +4,7 @@ Covers:
 - Firm satisficing markup heuristic (Simon 1955)
 - Household adaptive expectations (Dosi et al. 2010)
 - Bank noisy composite credit scoring (Gabaix 2014)
-- Credit market RNG forwarding
+- Noisy scoring in the credit market
 """
 
 from __future__ import annotations
@@ -398,45 +398,21 @@ class TestNoisyCreditScoring:
 
 
 # ---------------------------------------------------------------------------
-# Credit market: RNG forwarding
+# Credit market: noisy scoring
 # ---------------------------------------------------------------------------
 
 
-class TestCreditMarketRngForwarding:
-    def test_set_agents_accepts_rng(self) -> None:
-        market = CreditMarket(_model())
-        market.set_agents([], [], rng=_rng())
-        assert market._rng is not None
+class TestNoisyCreditMarket:
+    @pytest.mark.parametrize(("noise_std", "outcomes"), [(0.0, {1}), (0.8, {0, 1})])
+    def test_noise_changes_who_gets_a_loan(
+        self, noise_std: float, outcomes: set[int]
+    ) -> None:
+        bank = _bank(noise_std=noise_std)
+        firm = Firm(bank.model, equity=55.0, turnover=20.0)
+        market = CreditMarket(bank.model)
 
-    def test_set_agents_rng_defaults_none(self) -> None:
-        market = CreditMarket(_model())
-        market.set_agents([], [])
-        assert market._rng is None
-
-    def test_noisy_bank_via_credit_market(self) -> None:
-        """Credit market passes its RNG to bank.evaluate_loan."""
-        b = _bank(noise_std=0.8, capital=1e6)
-        b.loans = 0.0
-
-        f = Firm(
-            _model(),
-            cash=-100.0,
-            equity=100.0,
-            turnover=1000.0,
-            wage_bill=0.0,
-        )
-
-        market = CreditMarket(_model())
-        rng = _rng(99)
-        market.set_agents([f], [b], rng=rng)
-
-        # Run multiple periods to observe outcome variation
-        outcomes = []
+        seen = set()
         for _ in range(20):
-            f.cash = -100.0  # reset need for loan
-            f.bankrupt = False
-            result = market.clear()
-            outcomes.append(result["total_approvals"])
-
-        # With noisy scoring we expect some variation in approval/rejection
-        assert len(set(outcomes)) > 0  # at least runs without error
+            firm.cash, firm.debt = -100.0, 0.0  # needs the same loan every time
+            seen.add(market.clear()["total_approvals"])
+        assert seen == outcomes

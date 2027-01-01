@@ -175,7 +175,6 @@ class TestFirmsInTheModel:
             households=HouseholdConfig(count=1000),
         )
         simulation = Simulation(config)
-        simulation.initialize_agents()
         for firm in simulation.firms:
             assert firm.sector == "health"
             assert firm.employees == pytest.approx(100, abs=40)

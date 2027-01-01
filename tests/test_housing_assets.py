@@ -2,8 +2,17 @@
 
 from __future__ import annotations
 
+from companies_house_abm.abm.agents.bank import Bank
+from companies_house_abm.abm.agents.household import Household
 from companies_house_abm.abm.assets.mortgage import Mortgage
 from companies_house_abm.abm.assets.property import Property
+from companies_house_abm.abm.base import ConfiguredModel
+from companies_house_abm.abm.config import ModelConfig
+
+
+def _households() -> list[Household]:
+    """Two households of one model."""
+    return Household.create_agents(ConfiguredModel(ModelConfig()), 2).to_list()
 
 
 class TestProperty:
@@ -13,7 +22,7 @@ class TestProperty:
         assert p.property_type == "terraced"
         assert p.market_value == 285_000.0
         assert p.on_market is False
-        assert p.owner_id is None
+        assert p.owner is None
 
     def test_property_id_auto_generated(self):
         p1 = Property()
@@ -44,10 +53,12 @@ class TestProperty:
         assert p.months_listed == 0
 
     def test_sell(self):
-        p = Property(market_value=200_000.0, owner_id="seller_1")
+        seller, buyer = _households()
+        p = Property(market_value=200_000.0, owner=seller)
         p.list_for_sale()
-        p.sell(new_owner_id="buyer_1", sale_price=195_000.0, period=10)
-        assert p.owner_id == "buyer_1"
+        p.sell(new_owner=buyer, sale_price=195_000.0, period=10)
+        assert p.owner is buyer
+        assert p.get_state()["owner_id"] == buyer.unique_id
         assert p.last_transaction_price == 195_000.0
         assert p.last_transaction_period == 10
         # One sale says little: the market revalues all homes together
@@ -55,10 +66,11 @@ class TestProperty:
         assert p.on_market is False
 
     def test_sell_clears_rental(self):
-        p = Property(is_rented=True, tenant_id="tenant_1")
-        p.sell(new_owner_id="buyer_1", sale_price=200_000.0, period=5)
+        tenant, buyer = _households()
+        p = Property(is_rented=True, tenant=tenant)
+        p.sell(new_owner=buyer, sale_price=200_000.0, period=5)
         assert p.is_rented is False
-        assert p.tenant_id is None
+        assert p.tenant is None
 
     def test_get_state(self):
         p = Property(region="london", property_type="flat")
@@ -139,10 +151,12 @@ class TestMortgage:
         assert m.arrears_months == 0
 
     def test_get_state(self):
-        m = Mortgage(borrower_id="hh_1", lender_id="bank_1")
+        borrower, _ = _households()
+        lender = Bank(borrower.model)
+        m = Mortgage(borrower=borrower, lender=lender)
         state = m.get_state()
-        assert state["borrower_id"] == "hh_1"
-        assert state["lender_id"] == "bank_1"
+        assert state["borrower_id"] == borrower.unique_id
+        assert state["lender_id"] == lender.unique_id
         assert "outstanding" in state
         assert "in_arrears" in state
 

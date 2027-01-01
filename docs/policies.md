@@ -17,7 +17,6 @@ holiday = Timeline(FlatTax(0.05)).during(8, 12, FlatTax(0.02))
 rise = Timeline(FlatTax(0.20)).since(12, FlatTax(0.22))
 
 simulation = Simulation(load_config(), stamp_duty=holiday, income_tax=rise)
-simulation.initialize_agents()
 result = simulation.run(periods=40)
 ```
 

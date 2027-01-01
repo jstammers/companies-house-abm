@@ -14,13 +14,14 @@ from typer.testing import CliRunner
 
 from companies_house_abm.abm.agents.firm import Firm
 from companies_house_abm.abm.agents.household import Household
+from companies_house_abm.abm.base import ConfiguredModel
+from companies_house_abm.abm.config import ModelConfig
 from companies_house_abm.abm.sector_model import (
     SECTOR_PROFILES,
     UK_EMPLOYMENT,
     UK_GDP_QUARTERLY,
     SectorGoodsMarket,
     SectorProfile,
-    SectorSimulation,
     create_sector_representative_simulation,
     get_sector_profiles,
 )
@@ -139,12 +140,12 @@ class TestCreateSectorRepresentativeSimulation:
         sim = create_sector_representative_simulation(n_households=5_000, seed=0)
         jobs = sum(firm.employees for firm in sim.firms)
         assert jobs == pytest.approx(len(sim.households), abs=5)
-        staff = Counter(h.employer_id for h in sim.households if h.employed)
+        staff = Counter(h.employer for h in sim.households if h.employed)
         sales = sum(firm.turnover for firm in sim.firms)
         gdp = sum(p.gdp_share for p in SECTOR_PROFILES.values())
         workforce = sum(p.employment_share for p in SECTOR_PROFILES.values())
         for firm in sim.firms:
-            assert firm.employees == staff[str(firm.unique_id)]
+            assert firm.employees == staff[firm]
             profile = SECTOR_PROFILES[firm.sector]
             share = profile.employment_share / workforce
             assert firm.employees == pytest.approx(share * jobs, abs=1)
@@ -155,15 +156,6 @@ class TestCreateSectorRepresentativeSimulation:
     def test_a_tiny_model_has_a_worker_in_each_sector(self) -> None:
         sim = create_sector_representative_simulation(n_households=50, seed=0)
         assert min(firm.employees for firm in sim.firms) == 1
-
-    def test_markets_wired(self) -> None:
-        sim = create_sector_representative_simulation(
-            n_households=100, n_banks=2, seed=0, periods=5
-        )
-        # Markets should be set up (no AttributeError when accessing agents)
-        assert sim.goods_market is not None
-        assert sim.labor_market is not None
-        assert sim.credit_market is not None
 
     def test_simulation_runs(self) -> None:
         sim = create_sector_representative_simulation(
@@ -218,14 +210,13 @@ class TestSectorGoodsMarket:
     @staticmethod
     def _sales(prices: list[float], stock: list[float]) -> list[float]:
         """Return what two sectors sell to people with 1,000 to spend."""
-        model = SectorSimulation()
+        model = ConfiguredModel(ModelConfig())
         firms = [Firm(model, turnover=turnover) for turnover in (300.0, 100.0)]
         for firm, price, goods in zip(firms, prices, stock, strict=True):
             firm.price, firm.inventory = price, goods / price
         buyer = Household(model)
         buyer.consumption = 1_000.0
         market = SectorGoodsMarket(model)
-        market.set_agents(firms, [buyer])
         market.clear()
         assert buyer.consumption == pytest.approx(market.total_sales)
         assert all(0 < firm.markup < 1 for firm in firms)

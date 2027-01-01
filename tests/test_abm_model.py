@@ -10,8 +10,25 @@ from mesa.model import Model
 if TYPE_CHECKING:
     from pathlib import Path
 
-from companies_house_abm.abm.config import ModelConfig, SimulationConfig
+from companies_house_abm.abm.config import (
+    FirmConfig,
+    HouseholdConfig,
+    ModelConfig,
+    PropertyConfig,
+    SimulationConfig,
+)
 from companies_house_abm.abm.model import PeriodRecord, Simulation, SimulationResult
+
+
+def _small(n_firms: int, n_hh: int) -> ModelConfig:
+    """Settings for a few firms and households, for faster tests."""
+    return ModelConfig(
+        simulation=SimulationConfig(periods=5, seed=42),
+        firms=FirmConfig(sample_size=n_firms),
+        households=HouseholdConfig(count=n_hh),
+        properties=PropertyConfig(count=n_hh),
+    )
+
 
 # ---------------------------------------------------------------------------
 # PeriodRecord
@@ -70,25 +87,18 @@ class TestSimulationInit:
         assert hasattr(sim, "random")
         assert hasattr(sim, "datacollector")
         assert sim.current_period == 0
-        assert sim.firms == []
-        assert sim.households == []
-        assert sim.banks == []
 
     def test_init_with_config(self):
         cfg = ModelConfig(simulation=SimulationConfig(periods=10, seed=123))
         sim = Simulation(cfg)
         assert sim.config.simulation.periods == 10
 
-    def test_initialize_agents(self):
-        cfg = ModelConfig(simulation=SimulationConfig(periods=5, seed=42))
-        sim = Simulation(cfg)
-        sim.initialize_agents()
-        assert len(sim.firms) > 0
-        assert len(sim.households) > 0
-        assert len(sim.banks) > 0
-        assert len(sim.firm_agents) == len(sim.firms)
-        assert len(sim.household_agents) == len(sim.households)
-        assert len(sim.bank_agents) == len(sim.banks)
+    def test_mesa_tracks_every_agent_once(self):
+        sim = Simulation(_small(n_firms=20, n_hh=30))
+        people = [*sim.firms, *sim.households, *sim.banks]
+        assert (len(sim.firms), len(sim.households)) == (20, 30)
+        assert set(sim.agents) == {sim.central_bank, sim.government, *people}
+        assert [a.unique_id for a in sim.agents] == list(range(1, len(people) + 3))
 
     def test_from_config_default(self):
         sim = Simulation.from_config()
@@ -120,16 +130,7 @@ class TestSimulationInit:
 
 class TestSimulationStep:
     def _make_sim(self, n_firms: int = 10, n_hh: int = 20) -> Simulation:
-        cfg = ModelConfig(simulation=SimulationConfig(periods=5, seed=42))
-        sim = Simulation(cfg)
-        sim.initialize_agents()
-        # Trim to requested size for faster tests
-        sim.firms = sim.firms[:n_firms]
-        sim.households = sim.households[:n_hh]
-        sim.goods_market.set_agents(sim.firms, sim.households, sim.government)
-        sim.labor_market.set_agents(sim.firms, sim.households, sim.rng)
-        sim.credit_market.set_agents(sim.firms, sim.banks)
-        return sim
+        return Simulation(_small(n_firms, n_hh))
 
     def test_single_step(self):
         sim = self._make_sim()
@@ -194,21 +195,7 @@ class TestSimulationStep:
 
 class TestHousingIntegration:
     def _make_sim(self) -> Simulation:
-        cfg = ModelConfig(simulation=SimulationConfig(periods=5, seed=42))
-        sim = Simulation(cfg)
-        sim.initialize_agents()
-        # Trim for speed
-        sim.firms = sim.firms[:10]
-        sim.households = sim.households[:50]
-        sim.properties = sim.properties[:100]
-        # Re-wire markets with trimmed populations
-        sim.goods_market.set_agents(sim.firms, sim.households, sim.government)
-        sim.labor_market.set_agents(sim.firms, sim.households, sim.rng)
-        sim.credit_market.set_agents(sim.firms, sim.banks)
-        sim.housing_market.set_agents(
-            sim.properties, sim.households, sim.banks, sim.mortgages, rng=sim.rng
-        )
-        return sim
+        return Simulation(_small(n_firms=10, n_hh=50))
 
     def test_properties_created(self):
         sim = Simulation.from_config()

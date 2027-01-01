@@ -106,7 +106,7 @@ Model Many Times](running-models.md#in-the-browser) says more about the simulato
 ```python
 from companies_house_abm.abm import Simulation, load_config
 
-config = load_config()  # reads config/model_parameters.yml
+config = load_config()  # the usual settings, with the measured firms
 sim = Simulation(config)
 result = sim.run(periods=60)
 

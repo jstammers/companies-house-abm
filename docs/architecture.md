@@ -94,7 +94,7 @@ packages/
 │       │   ├── runs.py               # Run any model with many seeds (docs/running-models.md)
 │       │   └── stylised_facts.py     # The same business-cycle facts for data and model
 │       └── abm/                      # Agent-based model
-│           ├── config.py             # Frozen dataclass configuration + YAML loader
+│           ├── config.py             # Every setting, and files with settings (docs/settings.md)
 │           ├── rules.py              # Taxes, interest rate rules, lending limits (docs/policies.md)
 │           ├── timeline.py           # When a rule applies
 │           ├── base.py               # Base classes of the Mesa models and agents
@@ -109,7 +109,7 @@ packages/
     ├── python/                       # Python stubs / init for the extension
     └── src/                          # Rust source
 tests/                                # Pytest test suite (all packages tested together)
-config/model_parameters.yml           # ABM model parameters (200+)
+config/model_parameters.yml           # Measured firms of each sector
 docs/                                 # MkDocs documentation
 notebooks/                            # Marimo notebooks; simulator.py runs the models in the browser
 scripts/

@@ -2,9 +2,8 @@
 
 The evaluation workflow computes summary statistics from a
 :class:`~companies_house_abm.abm.model.SimulationResult` and compares them
-against empirical calibration targets for the UK economy.  The targets are
-taken from the ``validation`` section of ``config/model_parameters.yml`` and
-from the macroeconomics literature.
+against empirical calibration targets for the UK economy, in
+:data:`DEFAULT_TARGETS`.
 
 For historical simulations, :func:`evaluate_historical` compares the
 simulated time series against actual UK data and produces a
@@ -256,8 +255,7 @@ def compute_simulation_stats(
 # Default calibration targets (UK economy)
 # ---------------------------------------------------------------------------
 
-#: UK calibration targets drawn from ``config/model_parameters.yml`` and the
-#: OBR/ONS statistical release for 2015-2024.
+#: UK calibration targets, from the OBR and ONS statistical releases for 2015-2024.
 DEFAULT_TARGETS: list[TargetStat] = [
     TargetStat(
         name="gdp_growth_mean",
@@ -328,8 +326,6 @@ def evaluate_simulation(
         targets: Target statistics.  Defaults to :data:`DEFAULT_TARGETS`
             (UK calibration).
         warm_up: Number of leading periods to skip when computing statistics.
-            Use the same value as
-            :attr:`~companies_house_abm.abm.config.SimulationConfig.warm_up_periods`.
 
     Returns:
         An :class:`EvaluationReport` with per-target pass/fail results and

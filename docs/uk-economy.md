@@ -210,8 +210,8 @@ It still cannot answer policy questions:
 - **Too many firms fail in the long run.** None of them is replaced, and unemployment rises
   from 4% to nearly 8% in the last ten of 20 years.
 - **It has no business cycle.** GDP growth varies a third as much as it should.
-- **Many settings do nothing,** including `entry_rate`, `investment_sensitivity`,
-  `wage_adjustment_speed` and `phillips_curve_slope`.
+- **The interest rate only reacts to prices.** The model does not measure how far output is
+  from its normal level, so `output_gap_coefficient` has no effect.
 
 The version with [one firm per sector](modelling-approach.md#one-firm-per-sector) no longer
 collapses either, and has the same limits. The optional Rust version has none of these fixes.

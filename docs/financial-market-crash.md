@@ -270,7 +270,7 @@ The repo already has (`packages/companies-house-abm/src/companies_house_abm/abm/
 
 ### 4.1 The critical architectural decision: timescale
 
-The macro model runs on **quarters** (`SimulationConfig.time_step = "quarter"`).
+The macro model runs on **quarters**.
 Crashes play out over **days**. A margin spiral resolved once per quarter is not
 a margin spiral. (Note the existing model is already inconsistent here — the
 housing module's parameters are described in months, e.g. `max_months_listed`,
@@ -469,8 +469,8 @@ class RedemptionConfig:
     first_mover_advantage: float = 0.5      # 0 = pro-rata, 1 = full FMA
 ```
 
-Add a `FinancialMarketConfig` aggregating these, hung off `ModelConfig`, and a
-`financial:` block in `config/model_parameters.yml`.
+Add a `FinancialMarketConfig` aggregating these, hung off `ModelConfig` as
+`financial_market`.
 
 ### 5.7 Proposed file layout
 

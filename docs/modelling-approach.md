@@ -194,23 +194,8 @@ All pay and rents rise by 0.5% at the start of each quarter (`pay_growth`), in l
 
 ## Configuration
 
-All parameters are stored in `config/model_parameters.yml` and loaded into frozen dataclass objects via `companies_house_abm.abm.config.load_config()`.  Parameters are organised by component:
-
-| Section | Examples |
-|---------|----------|
-| `simulation` | `periods`, `seed`, `warm_up_periods` |
-| `agents.firms` | `sample_size`, `sectors`, `entry_rate` |
-| `behavior.firms` | `price_markup`, `inventory_target_ratio` |
-| `agents.households` | `count`, `mpc_mean`, `income_mean` |
-| `agents.banks` | `count`, `capital_requirement` |
-| `agents.properties` | `count`, `regions`, `types`, `average_price` |
-| `behavior.banks.mortgage` | `max_ltv`, `max_dti`, `stress_test_buffer` |
-| `markets.housing` | `search_intensity`, `price_reduction_rate`, `rental_yield` |
-| `policy.central_bank` | Taylor rule coefficients |
-| `policy.government` | Tax rates, spending ratio, transfers |
-| `markets.*` | Price adjustment speed, matching efficiency |
-
-Parameters stay the same during a run. Taxes, lending limits and other rules can change: see
+See [Settings](settings.md) for all settings, what they mean and how to change them. They
+stay the same during a run. Taxes, lending limits and other rules can change: see
 [Policies](policies.md).
 
 ## Validation Targets

@@ -142,17 +142,9 @@ Company-level financial reporting lives in `companies_house.analysis`.
       show_root_heading: true
       show_source: true
 
-### Configuration
+### Settings
 
-::: companies_house_abm.abm.config.ModelConfig
-    options:
-      show_root_heading: true
-      show_source: true
-
-::: companies_house_abm.abm.config.load_config
-    options:
-      show_root_heading: true
-      show_source: true
+See [Settings](settings.md#all-settings).
 
 ### Agents
 

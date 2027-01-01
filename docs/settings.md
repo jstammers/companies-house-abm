@@ -54,5 +54,6 @@ The toy UK economy, Farmer's models and the market crash model have settings of 
       show_root_heading: false
       show_root_toc_entry: false
       show_source: false
+      show_signature: false
       members_order: source
       heading_level: 3

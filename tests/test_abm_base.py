@@ -17,7 +17,7 @@ class Shop(Firm):
 
 @pytest.fixture
 def model() -> ConfiguredModel[ModelConfig]:
-    return ConfiguredModel(ModelConfig())
+    return ConfiguredModel(ModelConfig(), seed=1)
 
 
 class TestAgentsOfType:

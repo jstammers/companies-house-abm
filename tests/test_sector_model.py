@@ -210,7 +210,7 @@ class TestSectorGoodsMarket:
     @staticmethod
     def _sales(prices: list[float], stock: list[float]) -> list[float]:
         """Return what two sectors sell to people with 1,000 to spend."""
-        model = ConfiguredModel(ModelConfig())
+        model = ConfiguredModel(ModelConfig(), seed=1)
         firms = [Firm(model, turnover=turnover) for turnover in (300.0, 100.0)]
         for firm, price, goods in zip(firms, prices, stock, strict=True):
             firm.price, firm.inventory = price, goods / price

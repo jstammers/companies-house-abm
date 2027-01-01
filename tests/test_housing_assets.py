@@ -12,7 +12,7 @@ from companies_house_abm.abm.config import ModelConfig
 
 def _households() -> list[Household]:
     """Two households of one model."""
-    return Household.create_agents(ConfiguredModel(ModelConfig()), 2).to_list()
+    return Household.create_agents(ConfiguredModel(ModelConfig(), seed=1), 2).to_list()
 
 
 class TestProperty:

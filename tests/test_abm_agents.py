@@ -30,7 +30,7 @@ from companies_house_abm.abm.rules import FlatTax, TaylorRule
 
 def _model(**settings: Any) -> ConfiguredModel[ModelConfig]:
     """A model without agents, to give the settings."""
-    return ConfiguredModel(ModelConfig(**settings))
+    return ConfiguredModel(ModelConfig(**settings), seed=1)
 
 
 # ---------------------------------------------------------------------------

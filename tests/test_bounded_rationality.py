@@ -34,7 +34,7 @@ from companies_house_abm.abm.markets.credit import CreditMarket
 
 def _model(**settings: Any) -> ConfiguredModel[ModelConfig]:
     """A model without agents, to give the settings."""
-    return ConfiguredModel(ModelConfig(**settings))
+    return ConfiguredModel(ModelConfig(**settings), seed=1)
 
 
 def _rng(seed: int = 0) -> np.random.Generator:

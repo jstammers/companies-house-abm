@@ -397,10 +397,9 @@ def run_sector_model(
 ) -> None:
     """Run the sector-representative ABM (one firm per sector).
 
-    Creates a simplified simulation with exactly one representative firm per
-    UK industry sector, calibrated to ONS Blue Book 2023 macroeconomic data.
-    The aggregate of firm outputs approximates real UK GDP, employment and
-    wage shares.
+    Each firm is a copy of a UK sector, scaled down to the households in the
+    model. The sectors have their real shares of output and employment (ONS,
+    2023).
 
     Examples:
 
@@ -444,11 +443,11 @@ def run_sector_model(
         share = firm.turnover / total_turnover if total_turnover > 0 else 0.0
         typer.echo(
             f"  {firm.sector:<30}  "
-            f"turnover=£{firm.turnover / 1e9:.1f}B/q  "
+            f"turnover=£{firm.turnover / 1e6:.2f}m/q  "
             f"employees={firm.employees:,}  "
             f"share={share:.1%}"
         )
-    typer.echo(f"  {'TOTAL':<30}  turnover=£{total_turnover / 1e9:.1f}B/q\n")
+    typer.echo(f"  {'TOTAL':<30}  turnover=£{total_turnover / 1e6:.2f}m/q\n")
 
     result = sim.run(periods=periods)
     typer.echo(f"Simulation complete: {len(result.records)} periods.")

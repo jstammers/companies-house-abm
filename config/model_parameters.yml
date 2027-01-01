@@ -14,7 +14,7 @@ simulation:
 # Agent populations and initialization
 agents:
   firms:
-    sample_size: 50000  # Number of firm agents
+    sample_size: 1000  # Number of firm agents
     sampling_strategy: "stratified"  # "stratified" by sector/size or "random"
     sectors:  # Sector classifications (can map to SIC codes)
       - "agriculture"
@@ -96,7 +96,7 @@ agents:
         cash: [0, 205, 1050, 4350, 16600, 53100, 392000, 2070000]
 
   households:
-    count: 10000  # Number of household agents
+    count: 5000  # Number of household agents
     income_distribution: "lognormal"  # Distribution type
     income_mean: 35000  # Annual income mean (GBP)
     income_std: 15000  # Annual income standard deviation

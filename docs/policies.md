@@ -123,11 +123,11 @@ rate is held from the start, and the other changes come after two years:
 
 | Change | House prices, years 4–7 | GDP, years 4–7 | New mortgages, year 3 |
 |---|---:|---:|---:|
-| Interest rate held at 5% | −25% | −1.5% | −93% |
-| Interest rate held at 0.1% | +7% | −0.3% | +29% |
-| `capital_requirement` 14%, not 10%, at once | −7% | −0.6% | −83% |
-| `capital_requirement` 14%, in steps over three years | 0% | −0.2% | 0% |
-| `capital_requirement` 8% | −1% | +0.1% | −1% |
+| Interest rate held at 5% | −26% | −1.4% | −93% |
+| Interest rate held at 0.1% | +3% | −0.4% | +23% |
+| `capital_requirement` 14%, not 10%, at once | −9% | −0.6% | −82% |
+| `capital_requirement` 14%, in steps over three years | 0% | −0.3% | +2% |
+| `capital_requirement` 8% | 0% | +0.2% | +3% |
 
 Differences of less than 3% in house prices, 0.2% in GDP or 10% in mortgages can be chance.
 
@@ -137,8 +137,8 @@ Differences of less than 3% in house prices, 0.2% in GDP or 10% in mortgages can
   because capital does not hold back lending in the usual run.
 - **Interest rate.** The `rate_rule` compares the rise in prices over the last year with the
   target. The rate goes from 2% to about 4% in the third year. After about six years it
-  reaches its floor of 0.1%, because prices fall for a while, and it stays there for a third
-  of a run of 20 years. An effect of `rate_rule` is therefore easier to see early in a run.
+  reaches its floor of 0.1%, because prices fall for a while, and it stays there for about
+  40% of a run of 20 years. An effect of `rate_rule` is therefore easier to see early in a run.
 
 ## In a new model
 

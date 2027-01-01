@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from typing import TYPE_CHECKING
 
 import pytest
@@ -11,15 +12,19 @@ if TYPE_CHECKING:
 
 from typer.testing import CliRunner
 
+from companies_house_abm.abm.agents.firm import Firm
+from companies_house_abm.abm.agents.household import Household
 from companies_house_abm.abm.sector_model import (
     SECTOR_PROFILES,
     UK_EMPLOYMENT,
     UK_GDP_QUARTERLY,
-    UK_WAGE_QUARTERLY,
+    SectorGoodsMarket,
     SectorProfile,
+    SectorSimulation,
     create_sector_representative_simulation,
     get_sector_profiles,
 )
+from companies_house_abm.abm.timeline import Timeline
 from companies_house_abm.cli import app
 
 # ---------------------------------------------------------------------------
@@ -45,15 +50,6 @@ class TestSectorProfile:
             capital_output_ratio=2.0,
         )
         assert p.employees == pytest.approx(UK_EMPLOYMENT * 0.10, rel=0.01)
-
-    def test_quarterly_wage_bill(self) -> None:
-        p = SectorProfile(
-            name="test",
-            gdp_share=0.10,
-            employment_share=0.10,
-            capital_output_ratio=2.0,
-        )
-        assert p.quarterly_wage_bill == pytest.approx(p.employees * UK_WAGE_QUARTERLY)
 
     def test_capital_is_cor_times_annual_output(self) -> None:
         p = SectorProfile(
@@ -101,10 +97,6 @@ class TestSectorProfilesConstant:
         for name, profile in SECTOR_PROFILES.items():
             assert profile.employment_share > 0, f"{name}: employment_share positive"
 
-    def test_markup_reasonable_range(self) -> None:
-        for name, profile in SECTOR_PROFILES.items():
-            assert 0.0 < profile.markup <= 0.5, f"{name}: markup out of range"
-
     def test_get_sector_profiles_returns_copy(self) -> None:
         p1 = get_sector_profiles()
         p2 = get_sector_profiles()
@@ -143,26 +135,26 @@ class TestCreateSectorRepresentativeSimulation:
         )
         assert len(sim.banks) == 3
 
-    def test_firms_have_calibrated_turnover(self) -> None:
-        sim = create_sector_representative_simulation(
-            n_households=100, n_banks=2, seed=0, periods=5
-        )
-        mfg_firm = next(f for f in sim.firms if f.sector == "manufacturing")
-        expected_turnover = SECTOR_PROFILES["manufacturing"].quarterly_turnover
-        assert mfg_firm.turnover == pytest.approx(expected_turnover, rel=0.01)
-
-    def test_firms_have_calibrated_employees(self) -> None:
-        sim = create_sector_representative_simulation(
-            n_households=100, n_banks=2, seed=0, periods=5
-        )
-        # firm.employees retains the calibrated UK-level headcount set at
-        # initialisation; _assign_employment must not overwrite it.
+    def test_firms_are_scaled_to_the_households(self) -> None:
+        sim = create_sector_representative_simulation(n_households=5_000, seed=0)
+        jobs = sum(firm.employees for firm in sim.firms)
+        assert jobs == pytest.approx(len(sim.households), abs=5)
+        staff = Counter(h.employer_id for h in sim.households if h.employed)
+        sales = sum(firm.turnover for firm in sim.firms)
+        gdp = sum(p.gdp_share for p in SECTOR_PROFILES.values())
+        workforce = sum(p.employment_share for p in SECTOR_PROFILES.values())
         for firm in sim.firms:
-            profile = SECTOR_PROFILES.get(firm.sector)
-            if profile is not None:
-                assert firm.employees == pytest.approx(profile.employees, rel=0.01)
-            # Simulated household assignments are stored separately.
-            assert hasattr(firm, "n_assigned_households")
+            assert firm.employees == staff[str(firm.unique_id)]
+            profile = SECTOR_PROFILES[firm.sector]
+            share = profile.employment_share / workforce
+            assert firm.employees == pytest.approx(share * jobs, abs=1)
+            # Farms make less than the average pay, so they charge a little more
+            share = profile.gdp_share / gdp
+            assert firm.turnover == pytest.approx(share * sales, rel=0.05)
+
+    def test_a_tiny_model_has_a_worker_in_each_sector(self) -> None:
+        sim = create_sector_representative_simulation(n_households=50, seed=0)
+        assert min(firm.employees for firm in sim.firms) == 1
 
     def test_markets_wired(self) -> None:
         sim = create_sector_representative_simulation(
@@ -182,15 +174,71 @@ class TestCreateSectorRepresentativeSimulation:
         for r in result.records:
             assert r.gdp >= 0
 
-    def test_aggregate_turnover_close_to_uk_gdp(self) -> None:
+
+# ---------------------------------------------------------------------------
+# How the economy develops
+# ---------------------------------------------------------------------------
+
+
+class TestSectorEconomy:
+    def test_everything_made_in_the_first_quarter_is_wanted(self) -> None:
+        """Otherwise output falls until it matches what people buy."""
+        sim = create_sector_representative_simulation(n_households=2_000, seed=0)
+        made = sum(firm.turnover for firm in sim.firms)
+        records = sim.run(periods=4).records
+        for record in records:
+            assert record.gdp == pytest.approx(made, rel=0.02)
+        deficit = -sum(r.government_deficit for r in records)
+        target = sim.config.fiscal_rule.deficit_target
+        assert deficit / sum(r.gdp for r in records) == pytest.approx(target, abs=0.01)
+
+    @pytest.mark.parametrize("seed", [1, 2, 3])
+    def test_no_sector_disappears(self, seed: int) -> None:
+        sim = create_sector_representative_simulation(n_households=2_000, seed=seed)
+        before = [(firm.turnover, firm.employees) for firm in sim.firms]
+        records = sim.run(periods=60).records
+        assert max(r.unemployment_rate for r in records) < 0.06
+        sales = sum(firm.turnover for firm in sim.firms)
+        for firm, (turnover, employees) in zip(sim.firms, before, strict=True):
+            share = turnover / sum(t for t, _ in before)
+            assert firm.turnover / sales == pytest.approx(share, rel=0.15)
+            assert firm.employees == pytest.approx(employees, rel=0.35)
+
+    def test_it_recovers_from_a_shock(self) -> None:
+        cut = Timeline(0.40).during(4, 8, 0.30)
         sim = create_sector_representative_simulation(
-            n_households=100, n_banks=2, seed=0, periods=5
+            n_households=2_000, seed=1, public_spending=cut
         )
-        total_turnover = sum(f.turnover for f in sim.firms)
-        # Should be a significant fraction of UK GDP (sum of sector shares)
-        total_gdp_share = sum(p.gdp_share for p in SECTOR_PROFILES.values())
-        expected = total_gdp_share * UK_GDP_QUARTERLY
-        assert total_turnover == pytest.approx(expected, rel=0.01)
+        unemployed = [r.unemployment_rate for r in sim.run(periods=40).records]
+        assert max(unemployed[4:12]) > 0.08
+        assert max(unemployed[-8:]) < 0.06
+
+
+class TestSectorGoodsMarket:
+    @staticmethod
+    def _sales(prices: list[float], stock: list[float]) -> list[float]:
+        """Return what two sectors sell to people with 1,000 to spend."""
+        model = SectorSimulation()
+        firms = [Firm(model, turnover=turnover) for turnover in (300.0, 100.0)]
+        for firm, price, goods in zip(firms, prices, stock, strict=True):
+            firm.price, firm.inventory = price, goods / price
+        buyer = Household(model)
+        buyer.consumption = 1_000.0
+        market = SectorGoodsMarket(model)
+        market.set_agents(firms, [buyer])
+        market.clear()
+        assert buyer.consumption == pytest.approx(market.total_sales)
+        assert all(0 < firm.markup < 1 for firm in firms)
+        return [firm.turnover for firm in firms]
+
+    def test_buyers_do_not_leave_a_dearer_sector(self) -> None:
+        sales = self._sales(prices=[5.0, 1.0], stock=[2_000.0, 2_000.0])
+        assert sales == pytest.approx([750.0, 250.0])
+
+    def test_they_spend_elsewhere_if_it_is_sold_out(self) -> None:
+        assert self._sales([1.0, 1.0], [600.0, 2_000.0]) == pytest.approx([600, 400])
+        # An empty stock does not send the price through the roof
+        assert self._sales([1.0, 1.0], [0.0, 2_000.0]) == pytest.approx([0, 1_000])
 
 
 # ---------------------------------------------------------------------------

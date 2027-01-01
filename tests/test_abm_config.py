@@ -48,7 +48,7 @@ class TestDefaults:
 
     def test_firm_defaults(self):
         cfg = FirmConfig()
-        assert cfg.sample_size == 50_000
+        assert cfg.sample_size == 1_000
         assert cfg.entry_rate == 0.02
         assert len(cfg.sectors) == 13
 
@@ -59,7 +59,7 @@ class TestDefaults:
 
     def test_household_defaults(self):
         cfg = HouseholdConfig()
-        assert cfg.count == 10_000
+        assert cfg.count == 5_000
         assert cfg.mpc_mean == 0.8
 
     def test_household_behavior_defaults(self):
@@ -125,7 +125,7 @@ class TestDefaults:
     def test_model_config_defaults(self):
         cfg = ModelConfig()
         assert cfg.simulation.periods == 400
-        assert cfg.firms.sample_size == 50_000
+        assert cfg.firms.sample_size == 1_000
         assert cfg.properties.count == 12_000
         assert cfg.housing_market.search_intensity == 10
         assert cfg.mortgage.max_ltv == 0.90
@@ -140,8 +140,8 @@ class TestLoadConfig:
     def test_load_default_config(self):
         cfg = load_config()
         assert cfg.simulation.periods == 400
-        assert cfg.firms.sample_size == 50_000
-        assert cfg.households.count == 10_000
+        assert cfg.firms.sample_size == 1_000
+        assert cfg.households.count == 5_000
         assert cfg.banks.count == 10
         assert cfg.taylor_rule.inflation_target == 0.02
         assert cfg.fiscal_rule.spending_gdp_ratio == 0.40

@@ -184,10 +184,10 @@ interest rates on output is about right, but on inflation it is too weak.
 
 | After 80 quarters | Before the fixes | Now |
 |---|---:|---:|
-| Goods sold, compared with what firms could make at the start | 10% | 106% |
+| Goods sold, compared with what firms could make at the start | 10% | 109% |
 | Wages paid by firms that had failed | 90% | 0% |
-| Public debt, compared with yearly GDP | −1,243% | 80% |
-| UK targets met, of 7 | 1.1 | 3.4 |
+| Public debt, compared with yearly GDP | −1,243% | 79% |
+| UK targets met, of 7 | 1.1 | 3.7 |
 
 It used to fail because buyers who found a firm sold out did not try another, output could
 never rise, money disappeared when it changed hands, and public spending fell after a
@@ -199,20 +199,19 @@ Households save 6–9% of their income, apart from the first three years. In the
 It still cannot answer policy questions:
 
 - **Interest rates hardly change output.** Holding them at 0.1% or 10% changes it by about
-  1% or less, because firms do not invest. They do change house prices and sales.
+  2% or less, because firms do not invest. They do change house prices and sales.
 - **Tax and spending have an effect, but it has not been checked against evidence.** Cutting
   public spending by a quarter lowers output by 12% after a year, and raising income tax to
-  30% lowers it by 12% as well. Five years after the change, most of that has gone.
+  30% lowers it by 11%. Five years after the change, most of that has gone.
 - **Nothing grows.** Workers never become more productive and firms do not invest.
 - **Pay does not react to anything.** It rises by 2% a year, whatever happens to prices and
   unemployment. Prices rise by only 1% a year, so the rule for the interest rate takes it to
-  its floor for a third of the time.
+  its floor for about 40% of the time.
 - **Too many firms fail in the long run.** None of them is replaced, and unemployment rises
-  from 4% to over 9% in the last ten of 20 years.
+  from 4% to nearly 8% in the last ten of 20 years.
 - **It has no business cycle.** GDP growth varies a third as much as it should.
 - **Many settings do nothing,** including `entry_rate`, `investment_sensitivity`,
   `wage_adjustment_speed` and `phillips_curve_slope`.
 
-The version with one firm per sector (`run-sector-model`) still collapses. Its firms are as
-large as whole UK industries, but they sell to only 10,000 households. The optional Rust
-version has none of these fixes.
+The version with [one firm per sector](modelling-approach.md#one-firm-per-sector) no longer
+collapses either, and has the same limits. The optional Rust version has none of these fixes.

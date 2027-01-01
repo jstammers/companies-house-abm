@@ -110,6 +110,15 @@ class Household(EconomyAgent):
         alpha = self.config.household_behavior.expectation_adaptation_speed
         self.expected_income += alpha * (self.income - self.expected_income)
 
+    @property
+    def housing_costs(self) -> float:
+        """Rent, or mortgage interest and repayment, that is due in a period."""
+        if self.tenure == "renter":
+            return MONTHS_PER_PERIOD * self.rent
+        if self.mortgage is not None:
+            return MONTHS_PER_PERIOD * self.mortgage.monthly_payment
+        return 0.0
+
     def _make_housing_payment(self) -> None:
         """Deduct housing costs from income.
 
@@ -118,13 +127,12 @@ class Household(EconomyAgent):
         cannot afford the payment, the mortgage enters arrears.
         """
         self.housing_payment = self.rent_and_interest = 0.0
+        due = self.housing_costs
         if self.tenure == "renter":
-            due = MONTHS_PER_PERIOD * self.rent
             self.housing_payment = max(min(due, self.income + self.wealth), 0.0)
             self.rent_and_interest = self.housing_payment
         elif self.mortgage is not None:
             owed = self.mortgage.outstanding
-            due = MONTHS_PER_PERIOD * self.mortgage.monthly_payment
             if self.income + self.wealth < due:
                 self.mortgage.record_missed_payment()
                 return
@@ -145,15 +153,20 @@ class Household(EconomyAgent):
         consumption smoothing: a temporarily unemployed household does not
         immediately cut spending to zero if it expects to be re-employed soon.
         """
-        smoothing = self.config.household_behavior.consumption_smoothing
         tax = self.income_tax.due(self.income + self.housing_payment)
-        expected = self.expected_income - self.income_tax.due(self.expected_income)
-        # Consumption out of expected income and a fraction of wealth
-        c_income = self.mpc * max(expected - self.housing_payment, 0.0)
-        c_wealth = (1 - smoothing) * 0.04 * self.wealth  # ~4% of wealth
-        desired = c_income + c_wealth
+        desired = self.spending_from_income() + self.spending_from_wealth()
         # Cannot consume more than actual income + wealth
         self.consumption = max(0.0, min(desired, self.income + self.wealth - tax))
+
+    def spending_from_income(self) -> float:
+        """Spending out of the income that is left after tax and housing costs."""
+        expected = self.expected_income - self.income_tax.due(self.expected_income)
+        return self.mpc * max(expected - self.housing_payment, 0.0)
+
+    def spending_from_wealth(self) -> float:
+        """Spending out of savings: a little of them each quarter."""
+        smoothing = self.config.household_behavior.consumption_smoothing
+        return (1 - smoothing) * 0.04 * self.wealth
 
     def _save(self) -> None:
         """Save unspent income."""

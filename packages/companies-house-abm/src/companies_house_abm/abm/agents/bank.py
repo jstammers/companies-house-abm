@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 
     import numpy as np
 
+    from companies_house_abm.abm.agents.household import Household
     from companies_house_abm.abm.assets.mortgage import Mortgage
     from companies_house_abm.abm.base import ConfiguredModel
     from companies_house_abm.abm.config import ModelConfig
@@ -320,7 +321,7 @@ class Bank(EconomyAgent):
 
     def originate_mortgage(
         self,
-        borrower_id: str,
+        borrower: Household,
         property_id: str,
         loan_amount: float,
         property_value: float,
@@ -330,7 +331,7 @@ class Bank(EconomyAgent):
         """Create a new mortgage and update the bank's books.
 
         Args:
-            borrower_id: Household agent_id.
+            borrower: The household that takes it out.
             property_id: Property being purchased.
             loan_amount: Principal amount.
             property_value: Property value.
@@ -346,8 +347,8 @@ class Bank(EconomyAgent):
         fixed = self.random.random() < self.config.mortgage.fixed_rate_share
 
         mortgage = Mortgage(
-            borrower_id=borrower_id,
-            lender_id=str(self.unique_id),
+            borrower=borrower,
+            lender=self,
             property_id=property_id,
             principal=loan_amount,
             outstanding=loan_amount,

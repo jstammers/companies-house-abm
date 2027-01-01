@@ -117,7 +117,7 @@ class TestHistoricalSimulation:
         step = hsim._sim.housing_market.clear
 
         def clear(**options):
-            seen.append(hsim._sim.banks[0].mortgage_rate)
+            seen.append(next(iter(hsim._sim.banks)).mortgage_rate)
             return step(**options)
 
         hsim._sim.housing_market.clear = clear
@@ -127,7 +127,7 @@ class TestHistoricalSimulation:
     def test_starts_from_the_pay_of_the_time(self):
         scenario = replace(_mini_scenario(), initial_pay_level=0.5)
         wages = [
-            HistoricalSimulation(s, base_config=_mini_config())._sim.firms[0].wage_rate
+            HistoricalSimulation(s, _mini_config())._sim.firms.agg("wage_rate", sum)
             for s in (_mini_scenario(), scenario)
         ]
         assert wages[1] == pytest.approx(wages[0] / 2)

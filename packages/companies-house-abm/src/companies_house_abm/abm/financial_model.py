@@ -83,7 +83,7 @@ class FinancialSimulation(ConfiguredModel[FinancialMarketConfig]):
         *,
         haircut_rule: Timeline[HaircutRule] | None = None,
     ) -> None:
-        """Create a simulation without agents.
+        """Create a simulation that is ready to run.
 
         Args:
             config: The settings.
@@ -93,30 +93,17 @@ class FinancialSimulation(ConfiguredModel[FinancialMarketConfig]):
         config = config or FinancialMarketConfig()
         super().__init__(config, seed=config.seed)
         self.assets: list[RiskyAsset] = []
-        self.investors: list[LeveragedInvestor] = []
-        self.dealer: Dealer | None = None
-        self.market = AssetMarket(self)
+        self._create_agents()
+        self.market = AssetMarket(self, self.assets)
         self.haircut_rule = haircut_rule or Timeline(self.market.haircut_rule)
         self.current_day = 0
         self.latest_record = DailyRecord()
-
-    @classmethod
-    def from_config(
-        cls,
-        config: FinancialMarketConfig | None = None,
-        *,
-        haircut_rule: Timeline[HaircutRule] | None = None,
-    ) -> FinancialSimulation:
-        """Create and populate a simulation ready to :meth:`run`."""
-        sim = cls(config, haircut_rule=haircut_rule)
-        sim.initialize_agents()
-        return sim
 
     # ------------------------------------------------------------------
     # Initialization
     # ------------------------------------------------------------------
 
-    def initialize_agents(self) -> None:
+    def _create_agents(self) -> None:
         """Create the asset universe, investor population and dealer."""
         cfg = self.config
         rng = self.rng
@@ -156,7 +143,6 @@ class FinancialSimulation(ConfiguredModel[FinancialMarketConfig]):
             None,
         )
 
-        self.investors = []
         for i in range(cfg.investors.count):
             basket = np.zeros(n_assets, dtype=bool)
             # Split the basket between the shared "core" pool (creating
@@ -190,14 +176,13 @@ class FinancialSimulation(ConfiguredModel[FinancialMarketConfig]):
                 normal_haircut=normal_haircut,
             )
             self._seed_portfolio(inv, rng)
-            self.investors.append(inv)
 
         dealer_capital = (
             cfg.liquidity.dealer_count * cfg.liquidity.dealer_capital_per_dealer
         )
         adv = np.array([a.daily_volume for a in self.assets])
         inventory_limit = cfg.liquidity.dealer_inventory_limit_ratio * adv
-        self.dealer = Dealer(
+        Dealer(
             self,
             n_assets=n_assets,
             capital=dealer_capital,
@@ -205,10 +190,6 @@ class FinancialSimulation(ConfiguredModel[FinancialMarketConfig]):
             inventory_limit=inventory_limit,
             replenishment_rate=cfg.liquidity.slow_capital_replenishment,
         )
-
-        self.market.set_agents(self.assets, self.investors, self.dealer)
-        self.current_day = 0
-        self.latest_record = DailyRecord()
 
     def _seed_portfolio(self, inv: LeveragedInvestor, rng: np.random.Generator) -> None:
         """Give each investor an initial equity-financed position in its
@@ -235,7 +216,7 @@ class FinancialSimulation(ConfiguredModel[FinancialMarketConfig]):
         """Execute a single trading day using the Mesa model API."""
         self.current_day = self.steps
         self.market.haircut_rule = self.haircut_rule.at(self.steps - 1)
-        state = self.market.step(self.current_day, self.rng)
+        state = self.market.step(self.current_day)
         self.latest_record = self._record_from_state(state)
 
     def _record_from_state(self, state: dict) -> DailyRecord:
@@ -277,5 +258,5 @@ def simulate(
     config = config or FinancialMarketConfig()
     if seed is not None:
         config = replace(config, seed=seed)
-    market = FinancialSimulation.from_config(config, haircut_rule=haircut_rule)
+    market = FinancialSimulation(config, haircut_rule=haircut_rule)
     return as_series(market.run(days).records)

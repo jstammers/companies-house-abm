@@ -66,7 +66,7 @@ The model draws from:
 - `wealth`: Accumulated savings and assets
 - `consumption_propensity`: Marginal propensity to consume
 - `employed`: Boolean employment status
-- `employer_id`: Link to employing firm (if employed)
+- `employer`: The firm that employs them (if employed)
 
 **Behaviours**:
 1. **Consumption**: Based on income, wealth, and expectations

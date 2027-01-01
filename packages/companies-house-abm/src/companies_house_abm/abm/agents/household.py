@@ -15,6 +15,7 @@ from companies_house_abm.abm.rules import FlatTax
 if TYPE_CHECKING:
     from typing import Any
 
+    from companies_house_abm.abm.agents.firm import Firm
     from companies_house_abm.abm.assets.mortgage import Mortgage
     from companies_house_abm.abm.base import ConfiguredModel
     from companies_house_abm.abm.config import ModelConfig
@@ -32,7 +33,7 @@ class Household(EconomyAgent):
         wealth: Accumulated savings / deposits.
         consumption: Spending on goods this period.
         employed: Whether the household is employed.
-        employer_id: Agent id of the employing firm (if any).
+        employer: The firm that employs it, if any.
         wage: Current wage rate.
         mpc: Marginal propensity to consume.
     """
@@ -45,7 +46,7 @@ class Household(EconomyAgent):
         wealth: float = 0.0,
         mpc: float = 0.8,
         employed: bool = False,
-        employer_id: str | None = None,
+        employer: Firm | None = None,
         wage: float = 0.0,
     ) -> None:
         super().__init__(model)
@@ -53,7 +54,7 @@ class Household(EconomyAgent):
         self.wealth = wealth
         self.mpc = mpc
         self.employed = employed
-        self.employer_id = employer_id
+        self.employer = employer
         self.wage = wage
         self.consumption: float = 0.0
         self.savings: float = 0.0
@@ -230,21 +231,21 @@ class Household(EconomyAgent):
     # Employment interface used by the labor market
     # ------------------------------------------------------------------
 
-    def become_employed(self, employer_id: str, wage: float) -> None:
+    def become_employed(self, employer: Firm, wage: float) -> None:
         """Transition to employment.
 
         Args:
-            employer_id: The id of the hiring firm.
+            employer: The hiring firm.
             wage: The wage rate offered.
         """
         self.employed = True
-        self.employer_id = employer_id
+        self.employer = employer
         self.wage = wage
 
     def become_unemployed(self) -> None:
         """Transition to unemployment."""
         self.employed = False
-        self.employer_id = None
+        self.employer = None
         self.wage = 0.0
 
     def is_searching(self, rng: Any = None) -> bool:
@@ -278,7 +279,7 @@ class Household(EconomyAgent):
             "consumption": self.consumption,
             "savings": self.savings,
             "employed": self.employed,
-            "employer_id": self.employer_id,
+            "employer_id": self.employer.unique_id if self.employer else None,
             "wage": self.wage,
             "mpc": self.mpc,
             "tenure": self.tenure,

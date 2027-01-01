@@ -6,12 +6,12 @@ the period-by-period execution loop described in the design document.
 
 from __future__ import annotations
 
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field, fields, replace
-from itertools import chain, cycle
+from itertools import cycle
 from typing import TYPE_CHECKING, TypedDict, Unpack
 
 import numpy as np
-from mesa.agent import AgentSet
 from mesa.datacollection import DataCollector
 
 from companies_house_abm.abm.agents.bank import Bank
@@ -39,6 +39,9 @@ if TYPE_CHECKING:
     from pathlib import Path
     from typing import Any
 
+    from mesa.agentset import AbstractAgentSet
+
+    from companies_house_abm.abm.assets.mortgage import Mortgage
     from companies_house_abm.abm.rules import LoanLimit, RateRule, Tax
 
 
@@ -149,9 +152,11 @@ class Simulation(ConfiguredModel[ModelConfig]):
 
     Attributes:
         config: The settings.
-        firms: List of firm agents.
-        households: List of household agents.
-        banks: List of bank agents.
+        firms: All firms, those that failed included.
+        households: All households.
+        banks: All banks.
+        properties: All homes.
+        mortgages: All mortgages that are not paid off.
         central_bank: The central bank agent.
         government: The government agent.
         goods_market: The goods market.
@@ -177,7 +182,7 @@ class Simulation(ConfiguredModel[ModelConfig]):
         pay_growth: Timeline[float] | None = None,
         buyer_search: Timeline[float] | None = None,
     ) -> None:
-        """Create a simulation without firms, households and banks.
+        """Create a simulation that is ready to run.
 
         The settings give the usual rules. Pass only the ones to change. Amounts are
         per quarter, so the bands of an income or profits tax are, too.
@@ -202,23 +207,25 @@ class Simulation(ConfiguredModel[ModelConfig]):
         super().__init__(config, seed=config.simulation.seed)
         self.latest_record = PeriodRecord()
         self.datacollector = SimulationDataCollector()
+        self.current_period: int = 0
 
         # Agents
-        self.firms: list[Firm] = []
-        self.households: list[Household] = []
-        self.banks: list[Bank] = []
         self.central_bank = CentralBank(self)
         self.government = Government(self)
+        self._create_firms()
+        self._create_households()
+        Bank.create_agents(self, config.banks.count)
+        self._initial_employment()
 
         # Housing assets
         self.properties: list[Property] = []
-        self.mortgages: list = []  # list[Mortgage]
+        self._initial_housing()
 
         # Markets
         self.goods_market = GoodsMarket(self)
         self.labor_market = LaborMarket(self)
         self.credit_market = CreditMarket(self)
-        self.housing_market = HousingMarket(self)
+        self.housing_market = HousingMarket(self, self.properties)
 
         # Rules in every period. The usual ones are those the institutions start with.
         government = self.government
@@ -239,41 +246,28 @@ class Simulation(ConfiguredModel[ModelConfig]):
         self.pay_growth = pay_growth or Timeline(config.labor_market.pay_growth)
         self.buyer_search = buyer_search or Timeline(self.housing_market.search_share)
 
-        self.current_period: int = 0
-
-    def _attach_model(self, agent: Any) -> Any:
-        """Attach and register an economic agent with the Mesa model."""
-        agent.model = self
-        self.register_agent(agent)
-        return agent
-
-    def _clear_registered_agents(self) -> None:
-        """Remove existing registered agents before re-initialisation."""
-        for agent in chain(self.firms, self.households, self.banks):
-            if getattr(agent, "model", None) is self and hasattr(agent, "unique_id"):
-                try:
-                    self.deregister_agent(agent)
-                except KeyError:
-                    continue
-
-    def _agent_set(self, agents: list[Any]) -> AgentSet:
-        """Create a Mesa AgentSet from the current agent list."""
-        return AgentSet(agents, random=self.random)
+        if self.banks:
+            self._initial_mortgages()
 
     @property
-    def firm_agents(self) -> AgentSet:
-        """Mesa AgentSet view over firm agents."""
-        return self._agent_set(self.firms)
+    def firms(self) -> AbstractAgentSet[Firm]:
+        """All firms, those that failed included."""
+        return self.agents_of_type(Firm)
 
     @property
-    def household_agents(self) -> AgentSet:
-        """Mesa AgentSet view over household agents."""
-        return self._agent_set(self.households)
+    def households(self) -> AbstractAgentSet[Household]:
+        """All households."""
+        return self.agents_of_type(Household)
 
     @property
-    def bank_agents(self) -> AgentSet:
-        """Mesa AgentSet view over bank agents."""
-        return self._agent_set(self.banks)
+    def banks(self) -> AbstractAgentSet[Bank]:
+        """All banks."""
+        return self.agents_of_type(Bank)
+
+    @property
+    def mortgages(self) -> list[Mortgage]:
+        """All mortgages that are not paid off. The borrowers hold them."""
+        return [loan for loan in self.households.get("mortgage") if loan is not None]
 
     # ------------------------------------------------------------------
     # Factory methods
@@ -290,53 +284,15 @@ class Simulation(ConfiguredModel[ModelConfig]):
             **rules: Rules and conditions that differ from the settings.
 
         Returns:
-            A configured :class:`Simulation` instance with initialised
-            agents.
+            A configured :class:`Simulation`, ready to run.
         """
-        config = load_config(path)
-        sim = cls(config, **rules)
-        sim.initialize_agents()
-        return sim
+        return cls(load_config(path), **rules)
 
     # ------------------------------------------------------------------
     # Initialization
     # ------------------------------------------------------------------
 
-    def initialize_agents(self) -> None:
-        """Create the initial population of agents from configuration."""
-        cfg = self.config
-        self._clear_registered_agents()
-        self.firms = []
-        self.households = []
-        self.banks = []
-        self.properties = []
-        self.mortgages = []
-        self.latest_record = PeriodRecord()
-        self.datacollector = SimulationDataCollector()
-
-        self.firms = self._initial_firms()
-        self.households = self._initial_households()
-
-        # --- Banks ---
-        self.banks = [self._attach_model(Bank(self)) for _ in range(cfg.banks.count)]
-
-        # --- Initial employment: assign some households to firms ---
-        self._initial_employment()
-
-        # --- Initial housing: create properties, assign tenure and mortgages ---
-        self._initial_housing()
-        if self.banks:
-            self._initial_mortgages()
-
-        # --- Wire markets ---
-        self.goods_market.set_agents(self.firms, self.households, self.government)
-        self.labor_market.set_agents(self.firms, self.households, self.rng)
-        self.credit_market.set_agents(self.firms, self.banks, self.rng)
-        self.housing_market.set_agents(
-            self.properties, self.households, self.banks, self.mortgages, rng=self.rng
-        )
-
-    def _initial_firms(self) -> list[Firm]:
+    def _create_firms(self) -> None:
         """Create firms with as many jobs as there are households.
 
         More jobs than that would mean wages paid to workers who do not exist.
@@ -344,7 +300,7 @@ class Simulation(ConfiguredModel[ModelConfig]):
         cfg = self.config
         n_firms = cfg.firms.sample_size
         if n_firms == 0:
-            return []
+            return
         # Every firm gets one worker and the rest are shared out in proportion to
         # the sizes drawn.
         sectors, sizes, cash_per_employee = self._draw_firms(n_firms)
@@ -364,24 +320,19 @@ class Simulation(ConfiguredModel[ModelConfig]):
         capital = self.rng.lognormal(np.log(np.maximum(turnover * 2.0, 1.0)), 0.4)
         cash = cash_per_employee * employees
 
-        return [
-            self._attach_model(
-                Firm(
-                    self,
-                    sector=sectors[i],
-                    employees=int(employees[i]),
-                    wage_bill=float(wage_bills[i]),
-                    turnover=float(turnover[i]),
-                    capital=float(capital[i]),
-                    cash=float(cash[i]),
-                    debt=0.0,
-                    equity=float(capital[i] + cash[i]),
-                )
-            )
-            for i in range(n_firms)
-        ]
+        Firm.create_agents(
+            self,
+            n_firms,
+            sector=sectors,
+            employees=employees.tolist(),
+            wage_bill=wage_bills.tolist(),
+            turnover=turnover.tolist(),
+            capital=capital.tolist(),
+            cash=cash.tolist(),
+            equity=(capital + cash).tolist(),
+        )
 
-    def _initial_households(self) -> list[Household]:
+    def _create_households(self) -> None:
         """Create households with their own wealth and wish to save."""
         cfg = self.config.households
         incomes = self.rng.lognormal(
@@ -391,17 +342,13 @@ class Simulation(ConfiguredModel[ModelConfig]):
         mpcs = np.clip(
             self.rng.normal(cfg.mpc_mean, cfg.mpc_std, size=cfg.count), 0.1, 0.99
         )
-        return [
-            self._attach_model(
-                Household(
-                    model=self,
-                    income=float(income / PERIODS_PER_YEAR),
-                    wealth=float(wealth),
-                    mpc=float(mpc),
-                )
-            )
-            for income, wealth, mpc in zip(incomes, wealths, mpcs, strict=True)
-        ]
+        Household.create_agents(
+            self,
+            cfg.count,
+            income=(incomes / PERIODS_PER_YEAR).tolist(),
+            wealth=wealths.tolist(),
+            mpc=mpcs.tolist(),
+        )
 
     def _draw_firms(self, n: int) -> tuple[list[str], np.ndarray, np.ndarray]:
         """Draw the sector, size and cash per employee of *n* firms.
@@ -430,29 +377,18 @@ class Simulation(ConfiguredModel[ModelConfig]):
 
     def _initial_employment(self) -> None:
         """Assign households to firms for initial employment."""
-        hh_idx = 0
-        for firm in self.firms:
-            for _ in range(firm.employees):
-                if hh_idx >= len(self.households):
-                    break
-                hh = self.households[hh_idx]
-                hh.become_employed(str(firm.unique_id), firm.wage_rate)
-                hh_idx += 1
-            if hh_idx >= len(self.households):
-                break
+        jobs = (firm for firm in self.firms for _ in range(firm.employees))
+        for household, firm in zip(self.households, jobs, strict=False):
+            household.become_employed(firm, firm.wage_rate)
 
         # Reconcile firm.employees and wage_bill to the actual number of
         # household agents assigned.  Random firm sizes and sequential
         # assignment can leave firms with more "employees" than household
         # agents, causing phantom wage payments that drive firms insolvent.
-        actual: dict[str, int] = {str(f.unique_id): 0 for f in self.firms}
-        for hh in self.households:
-            if hh.employer_id and hh.employer_id in actual:
-                actual[hh.employer_id] += 1
+        staff = Counter(self.households.get("employer"))
         for firm in self.firms:
-            n = actual[str(firm.unique_id)]
-            firm.employees = n
-            firm.wage_bill = n * firm.wage_rate
+            firm.employees = staff[firm]
+            firm.wage_bill = firm.employees * firm.wage_rate
 
     def _initial_housing(self) -> None:
         """Create the initial housing stock and assign tenure.
@@ -461,11 +397,12 @@ class Simulation(ConfiguredModel[ModelConfig]):
         English Housing Survey).  The remaining households are renters.
         """
         cfg = self.config.properties
+        households = self.households.to_list()
         # Size the housing stock to match the household count.  Using 2x
         # households creates ~50 % vacancy when agents are capped, which floods
         # the market on period 1 with thousands of cheap listings, crashing the
         # average price and inflating homeownership well above the 64% target.
-        n_props = min(cfg.count, len(self.households))
+        n_props = min(cfg.count, len(households))
 
         # Regional price multipliers (London ~1.8x, North East ~0.5x)
         region_price = {
@@ -514,7 +451,7 @@ class Simulation(ConfiguredModel[ModelConfig]):
 
         # Assign ~64% of households as owner-occupiers
         target_ownership = 0.64
-        n_owners = int(len(self.households) * target_ownership)
+        n_owners = int(len(households) * target_ownership)
         n_owners = min(n_owners, n_props)
 
         # Shuffle property indices for random assignment
@@ -522,17 +459,17 @@ class Simulation(ConfiguredModel[ModelConfig]):
         self.rng.shuffle(prop_indices)
 
         for i in range(n_owners):
-            hh = self.households[i]
+            hh = households[i]
             prop = self.properties[prop_indices[i]]
-            prop.owner_id = str(hh.unique_id)
+            prop.owner = hh
             hh.tenure = "owner_occupier"
             hh.property_id = prop.property_id
             hh.housing_wealth = prop.market_value
             hh.rent = 0.0
 
         # Remaining households are renters
-        for i in range(n_owners, len(self.households)):
-            hh = self.households[i]
+        for i in range(n_owners, len(households)):
+            hh = households[i]
             hh.tenure = "renter"
             # Assign to a random property as tenant
             if n_props > n_owners:
@@ -541,13 +478,13 @@ class Simulation(ConfiguredModel[ModelConfig]):
                 ]
                 rental_prop = self.properties[rental_idx]
                 rental_prop.is_rented = True
-                rental_prop.tenant_id = str(hh.unique_id)
+                rental_prop.tenant = hh
                 hh.rent = rental_prop.rental_value
 
         # List vacant (unowned, unrented) properties for sale
         markup = self.config.housing_market.initial_markup
         for prop in self.properties:
-            if prop.owner_id is None and not prop.is_rented:
+            if prop.owner is None and not prop.is_rented:
                 prop.list_for_sale(initial_markup=markup)
 
     def _initial_mortgages(self) -> None:
@@ -577,7 +514,7 @@ class Simulation(ConfiguredModel[ModelConfig]):
             if loan <= 0:
                 continue
             owner.mortgage = bank.originate_mortgage(
-                borrower_id=str(owner.unique_id),
+                borrower=owner,
                 property_id=home.property_id,
                 loan_amount=loan,
                 property_value=home.market_value,
@@ -587,7 +524,6 @@ class Simulation(ConfiguredModel[ModelConfig]):
             for _ in range(age):
                 owner.mortgage.amortize()
             owner.update_housing_wealth(home.market_value)
-            self.mortgages.append(owner.mortgage)
         self._update_mortgages()
         for bank in self.banks:
             bank.capital = bank.target_capital
@@ -600,22 +536,14 @@ class Simulation(ConfiguredModel[ModelConfig]):
             Number of foreclosures this period.
         """
         count = 0
-        banks_by_id = {str(bank.unique_id): bank for bank in self.banks}
-        households_by_id = {
-            str(household.unique_id): household for household in self.households
-        }
         properties_by_id = {prop.property_id: prop for prop in self.properties}
-        for mortgage in list(self.mortgages):
-            if not mortgage.in_arrears:
+        for borrower in self.households:
+            mortgage = borrower.mortgage
+            if mortgage is None or mortgage.lender is None:
                 continue
-            bank = banks_by_id.get(mortgage.lender_id)
-            if bank is None:
+            if not mortgage.lender.assess_foreclosure(mortgage):
                 continue
-            if not bank.assess_foreclosure(mortgage):
-                continue
-
-            borrower = households_by_id.get(mortgage.borrower_id)
-            if borrower is None or borrower.property_id != mortgage.property_id:
+            if borrower.property_id != mortgage.property_id:
                 continue  # already repossessed, and waiting for a buyer
 
             # The household moves out and the home is sold.  The sale pays off the
@@ -633,13 +561,12 @@ class Simulation(ConfiguredModel[ModelConfig]):
         """Drop the mortgages that are paid off and update the banks' totals."""
         for hh in self.households:
             if hh.mortgage is not None and hh.mortgage.outstanding <= 0:
-                self.mortgages.remove(hh.mortgage)
                 hh.mortgage = None
-        by_lender: dict[str, list] = {str(bank.unique_id): [] for bank in self.banks}
+        by_lender: defaultdict[Bank | None, list[Mortgage]] = defaultdict(list)
         for mortgage in self.mortgages:
-            by_lender[mortgage.lender_id].append(mortgage)
+            by_lender[mortgage.lender].append(mortgage)
         for bank in self.banks:
-            loans = by_lender[str(bank.unique_id)]
+            loans = by_lender[bank]
             bank.update_mortgages(loans)
             for mortgage in loans:
                 bank.reprice(mortgage)
@@ -672,8 +599,8 @@ class Simulation(ConfiguredModel[ModelConfig]):
             result.records.append(self.latest_record)
 
             if collect_micro:
-                result.firm_states.append([f.get_state() for f in self.firms])
-                result.household_states.append([h.get_state() for h in self.households])
+                result.firm_states.append(self.firms.map("get_state"))
+                result.household_states.append(self.households.map("get_state"))
 
         return result
 
@@ -741,9 +668,9 @@ class Simulation(ConfiguredModel[ModelConfig]):
         Returns:
             A :class:`PeriodRecord` for this period.
         """
-        firms = self.firm_agents
-        households = self.household_agents
-        banks = self.bank_agents
+        firms = self.firms
+        households = self.households
+        banks = self.banks
 
         # 1. Government begins period
         self.government.begin_period()
@@ -779,30 +706,25 @@ class Simulation(ConfiguredModel[ModelConfig]):
             benefit = self.government.pay_unemployment_benefit(
                 avg_wage, len(unemployed)
             )
-            per_hh = benefit / len(unemployed)
-            unemployed.do(
-                lambda household, transfer_income: setattr(
-                    household, "transfer_income", transfer_income
-                ),
-                per_hh,
-            )
+            unemployed.set("transfer_income", benefit / len(unemployed))
 
         households.set("income_tax", self.government.income_tax)
         households.do("step")
         self._update_mortgages()
 
         # Reset transfer income after step
-        households.do(lambda household: setattr(household, "transfer_income", 0.0))
+        households.set("transfer_income", 0.0)
 
         # 9. Households make buy/sell decisions
-        mortgage_rate = self.banks[0].mortgage_rate if self.banks else 0.04
+        bank = next(iter(banks), None)  # all offer the same terms
+        mortgage_rate = bank.mortgage_rate if bank else 0.04
         housing = self.config.housing_market
-        max_ltv = self.banks[0].max_ltv if self.banks else 0.0
+        max_ltv = bank.max_ltv if bank else 0.0
         rents = [prop.rental_value for prop in self.properties]
         average_rent = sum(rents) / len(rents) if rents else 0.0
         expected_growth = self.housing_market.expected_growth
         properties_by_id = {prop.property_id: prop for prop in self.properties}
-        for hh in self.households:
+        for hh in households:
             hh.decide_buy_or_rent(
                 average_price=self.housing_market.average_price,
                 average_rent=average_rent,
@@ -838,7 +760,7 @@ class Simulation(ConfiguredModel[ModelConfig]):
         self.government.calculate_spending()
 
         # 12. Goods market clears
-        goods_state = self.goods_market.clear(rng=self.rng)
+        goods_state = self.goods_market.clear()
         gdp = goods_state["total_sales"]
         self.government.gdp_estimate = gdp
 
@@ -913,6 +835,4 @@ def simulate(
     config = config or load_config()
     if seed is not None:
         config = replace(config, simulation=replace(config.simulation, seed=seed))
-    simulation = Simulation(config, **rules)
-    simulation.initialize_agents()
-    return as_series(simulation.run(periods).records)
+    return as_series(Simulation(config, **rules).run(periods).records)

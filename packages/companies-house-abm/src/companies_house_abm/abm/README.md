@@ -60,7 +60,6 @@ config = ModelConfig(
     firm_behavior=FirmBehaviorConfig(price_markup=0.20),
 )
 sim = Simulation(config)
-sim.initialize_agents()
 result = sim.run()
 ```
 
@@ -73,7 +72,6 @@ from companies_house_abm.abm import load_config, Simulation
 
 config = load_config()  # loads default config/model_parameters.yml
 sim = Simulation(config)
-sim.initialize_agents()
 result = sim.run(periods=50)
 ```
 

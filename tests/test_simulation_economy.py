@@ -42,7 +42,6 @@ def test_economy_is_stable_and_accounts_balance(
     config = load_config()
     config = replace(config, simulation=replace(config.simulation, seed=seed))
     simulation = economy(config)
-    simulation.initialize_agents()
     start = sum(firm.output for firm in simulation.firms)
 
     for quarter in range(1, 41):
@@ -106,7 +105,6 @@ def test_a_higher_capital_requirement_stops_lending() -> None:
     lending = []
     for rule in (requirement, requirement.since(4, 0.14)):
         simulation = Simulation(load_config(), capital_requirement=rule)
-        simulation.initialize_agents()
         records = simulation.run(periods=8).records
         lending.append([r.total_mortgage_lending for r in records])
     assert lending[0][:4] == lending[1][:4]
@@ -115,21 +113,19 @@ def test_a_higher_capital_requirement_stops_lending() -> None:
 
 def test_failed_firms_employ_nobody() -> None:
     simulation = Simulation.from_config()
-    simulation.initialize_agents()
-    for firm in simulation.firms[:50]:
+    failed = simulation.firms.to_list()[:50]
+    for firm in failed:
         firm.bankrupt = True
     simulation.step()
-    failed = {str(firm.unique_id) for firm in simulation.firms[:50]}
-    assert not any(h.employer_id in failed for h in simulation.households)
+    assert not any(h.employer in failed for h in simulation.households)
 
 
 def test_seller_of_a_home_is_paid() -> None:
     simulation = Simulation.from_config()
-    simulation.initialize_agents()
     market = simulation.housing_market
-    home = next(p for p in simulation.properties if p.owner_id)
+    home = next(p for p in simulation.properties if p.owner)
     home.list_for_sale(initial_markup=0.0)
-    seller = market._find_household(home.owner_id)
+    seller = home.owner
     buyer = next(h for h in simulation.households if h.tenure == "renter")
     assert seller is not None
     owed = seller.mortgage.outstanding if seller.mortgage else 0.0
@@ -144,12 +140,11 @@ def test_seller_of_a_home_is_paid() -> None:
 
 def test_repossessed_home_is_sold_to_repay_the_bank() -> None:
     simulation = Simulation.from_config()
-    simulation.initialize_agents()
-    home = next(p for p in simulation.properties if p.owner_id)
-    owner = simulation.housing_market._find_household(home.owner_id)
+    home = next(p for p in simulation.properties if p.owner)
+    owner = home.owner
     assert owner is not None
-    mortgage = simulation.banks[0].originate_mortgage(
-        borrower_id=str(owner.unique_id),
+    mortgage = next(iter(simulation.banks)).originate_mortgage(
+        borrower=owner,
         property_id=home.property_id,
         loan_amount=100_000.0,
         property_value=200_000.0,
@@ -157,7 +152,7 @@ def test_repossessed_home_is_sold_to_repay_the_bank() -> None:
         period=0,
     )
     owner.mortgage = mortgage
-    simulation.mortgages.append(mortgage)
+    assert mortgage in simulation.mortgages
     mortgage.record_missed_payment()  # three months
 
     assert simulation._process_foreclosures() == 1
@@ -184,7 +179,6 @@ def _house_price(rate: float, pay: float = 1.0) -> float:
             mortgage_rate=Timeline(rate),
             pay_growth=Timeline(0.0).during(0, 1, pay - 1),
         )
-        simulation.initialize_agents()
         prices.append(simulation.run(periods=20).records[-1].average_house_price)
     return statistics.mean(prices)
 
@@ -197,7 +191,6 @@ def test_house_prices_follow_pay_and_mortgage_rates() -> None:
 
 def test_buyers_pay_transaction_costs_to_the_government() -> None:
     simulation = Simulation.from_config()
-    simulation.initialize_agents()
     for _ in range(3):
         simulation.step()
     market = simulation.housing_market
@@ -209,7 +202,6 @@ def test_buyers_pay_transaction_costs_to_the_government() -> None:
 
 def test_banks_know_what_borrowers_still_owe() -> None:
     simulation = Simulation.from_config()
-    simulation.initialize_agents()
     for _ in range(8):
         simulation.step()
     simulation._update_mortgages()

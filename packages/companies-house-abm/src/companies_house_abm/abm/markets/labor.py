@@ -9,17 +9,16 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from companies_house_abm.abm.agents.firm import Firm
+from companies_house_abm.abm.agents.household import Household
 from companies_house_abm.abm.config import ModelConfig
 from companies_house_abm.abm.markets.base import BaseMarket
 
 if TYPE_CHECKING:
     from typing import Any
 
-    import numpy as np
-    from numpy.random import Generator
+    from mesa.agentset import AbstractAgentSet
 
-    from companies_house_abm.abm.agents.firm import Firm
-    from companies_house_abm.abm.agents.household import Household
     from companies_house_abm.abm.base import ConfiguredModel
 
 
@@ -44,29 +43,7 @@ class LaborMarket(BaseMarket[ModelConfig]):
         self.total_matches: int = 0
         self.total_separations: int = 0
 
-        self._firms: list[Firm] = []
-        self._households: list[Household] = []
-        self._rng: np.random.Generator | None = None
-        self._employers: dict[str, Firm] = {}
-
-    def set_agents(
-        self,
-        firms: list[Firm],
-        households: list[Household],
-        rng: np.random.Generator | None = None,
-    ) -> None:
-        """Register participating agents.
-
-        Args:
-            firms: Firm agents with labour demand.
-            households: Household agents supplying labour.
-            rng: Random number generator for stochastic matching.
-        """
-        self._firms = firms
-        self._households = households
-        self._rng = rng
-
-    def clear(self, rng: Generator | None = None) -> dict[str, Any]:  # noqa: ARG002
+    def clear(self) -> dict[str, Any]:
         """Clear the labor market.
 
         1. Firms lay off workers they do not need, and failed firms all of them.
@@ -79,55 +56,48 @@ class LaborMarket(BaseMarket[ModelConfig]):
         Returns:
             Aggregate labour market outcomes.
         """
+        firms = self.model.agents_of_type(Firm)
+        households = self.model.agents_of_type(Household)
         self.total_separations = 0
-        self._employers = {str(firm.unique_id): firm for firm in self._firms}
-        self._layoffs()
-        self._exogenous_separations()
-        matches = self._match()
-        self.total_matches = matches
-        self._update_statistics()
+        self._layoffs(firms, households)
+        self._exogenous_separations(households)
+        self.total_matches = self._match(firms, households)
+        self._update_statistics(households)
         return self.get_state()
 
-    def _layoffs(self) -> None:
+    def _layoffs(
+        self, firms: AbstractAgentSet[Firm], households: AbstractAgentSet[Household]
+    ) -> None:
         """Lay off the workers that firms no longer need, chosen at random."""
         leaving = {
-            name: firm.employees if firm.bankrupt else firm.layoffs
-            for name, firm in self._employers.items()
+            firm: firm.employees if firm.bankrupt else firm.layoffs for firm in firms
         }
         if not any(leaving.values()):
             return
-        workers = [h for h in self._households if h.employed]
-        if self._rng is not None:
-            workers = [workers[i] for i in self._rng.permutation(len(workers))]
-        for household in workers:
-            employer = household.employer_id or ""
-            if leaving.get(employer, 0) > 0:
+        workers = [h for h in households if h.employed]
+        for i in self.model.rng.permutation(len(workers)):
+            employer = workers[i].employer
+            if employer is not None and leaving[employer] > 0:
                 leaving[employer] -= 1
-                self._separate(household)
+                self._separate(workers[i])
 
-    def _exogenous_separations(self) -> None:
+    def _exogenous_separations(self, households: AbstractAgentSet[Household]) -> None:
         """Randomly separate some employed workers from their firms."""
         sep_rate = self.config.labor_market.separation_rate
-
-        for hh in self._households:
-            if not hh.employed:
-                continue
-            if self._rng is not None:
-                if self._rng.random() < sep_rate:
-                    self._separate(hh)
-            else:
-                # Deterministic path for testing
-                pass
+        for hh in households:
+            if hh.employed and self.model.rng.random() < sep_rate:
+                self._separate(hh)
 
     def _separate(self, household: Household) -> None:
         """Separate a household from their employer."""
-        firm = self._employers.get(household.employer_id or "")
-        if firm is not None:
-            firm.fire(1, household.wage)
+        if household.employer is not None:
+            household.employer.fire(1, household.wage)
         household.become_unemployed()
         self.total_separations += 1
 
-    def _match(self) -> int:
+    def _match(
+        self, firms: AbstractAgentSet[Firm], households: AbstractAgentSet[Household]
+    ) -> int:
         """Match job-seekers to vacancies.
 
         Every vacancy has the same chance of being filled. If firms hired one after
@@ -139,19 +109,16 @@ class LaborMarket(BaseMarket[ModelConfig]):
         """
         efficiency = self.config.labor_market.matching_efficiency
         stickiness = self.config.labor_market.wage_stickiness
+        rng = self.model.rng
 
         vacancies = [
-            firm
-            for firm in self._firms
-            if not firm.bankrupt
-            for _ in range(firm.vacancies)
+            firm for firm in firms if not firm.bankrupt for _ in range(firm.vacancies)
         ]
-        seekers = [h for h in self._households if h.is_searching(self._rng)]
+        seekers = [h for h in households if h.is_searching(rng)]
         if not vacancies or not seekers:
             return 0
-        if self._rng is not None:
-            vacancies = [vacancies[i] for i in self._rng.permutation(len(vacancies))]
-            seekers = [h for h in seekers if self._rng.random() <= efficiency]
+        vacancies = [vacancies[i] for i in rng.permutation(len(vacancies))]
+        seekers = [h for h in seekers if rng.random() <= efficiency]
 
         matches = 0
         for firm, hh in zip(vacancies, seekers, strict=False):
@@ -160,17 +127,16 @@ class LaborMarket(BaseMarket[ModelConfig]):
             if self.average_wage > 0:
                 wage = stickiness * self.average_wage + (1 - stickiness) * wage
             firm.hire(1, wage)
-            hh.become_employed(str(firm.unique_id), wage)
+            hh.become_employed(firm, wage)
             matches += 1
         return matches
 
-    def _update_statistics(self) -> None:
+    def _update_statistics(self, households: AbstractAgentSet[Household]) -> None:
         """Update aggregate labour market statistics."""
-        employed = [h for h in self._households if h.employed]
-        unemployed = [h for h in self._households if not h.employed]
+        employed = [h for h in households if h.employed]
+        total = len(households)
         self.total_employed = len(employed)
-        self.total_unemployed = len(unemployed)
-        total = self.total_employed + self.total_unemployed
+        self.total_unemployed = total - self.total_employed
         self.unemployment_rate = self.total_unemployed / total if total > 0 else 0.0
         wages = [h.wage for h in employed if h.wage > 0]
         self.average_wage = sum(wages) / len(wages) if wages else 0.0

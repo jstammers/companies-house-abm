@@ -169,7 +169,6 @@ def _(
     )
 
     sim = Simulation(config)
-    sim.initialize_agents()
     result = sim.run(periods=int(n_periods.value))
 
     n_records = len(result.records)

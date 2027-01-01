@@ -237,19 +237,19 @@ class TestDealer:
 
 class TestFinancialSimulation:
     def test_run_produces_expected_length(self):
-        sim = FinancialSimulation.from_config(_small_config())
+        sim = FinancialSimulation(_small_config())
         result = sim.run(60)
         assert len(result.records) == 60
 
     def test_prices_stay_positive(self):
-        sim = FinancialSimulation.from_config(_small_config())
+        sim = FinancialSimulation(_small_config())
         result = sim.run(60)
         assert (result.price_paths > 0).all()
 
     def test_reproducible_with_same_seed(self):
         cfg = _small_config()
-        sim_a = FinancialSimulation.from_config(cfg)
-        sim_b = FinancialSimulation.from_config(cfg)
+        sim_a = FinancialSimulation(cfg)
+        sim_b = FinancialSimulation(cfg)
         result_a = sim_a.run(40)
         result_b = sim_b.run(40)
         assert np.allclose(result_a.price_paths, result_b.price_paths)
@@ -258,7 +258,7 @@ class TestFinancialSimulation:
         cfg = _small_config(
             days=200, investors=InvestorConfig(count=40, target_leverage_mean=3.0)
         )
-        sim = FinancialSimulation.from_config(cfg)
+        sim = FinancialSimulation(cfg)
         result = sim.run(200)
         leverage = np.array(result.leverage_series)
         leverage = leverage[np.isfinite(leverage)]
@@ -267,7 +267,7 @@ class TestFinancialSimulation:
 
     def test_shock_reaches_prices(self):
         """A 20% fall in fundamentals must show up in prices the same day."""
-        sim = FinancialSimulation.from_config(_small_config())
+        sim = FinancialSimulation(_small_config())
         sim.run(20)
         before = np.array([a.price for a in sim.assets])
         for asset in sim.assets:
@@ -278,7 +278,7 @@ class TestFinancialSimulation:
 
     @pytest.mark.parametrize("seed", range(4))
     def test_high_leverage_is_stable_without_a_shock(self, seed):
-        sim = FinancialSimulation.from_config(_stress_config(seed))
+        sim = FinancialSimulation(_stress_config(seed))
         result = sim.run(150)
         assert sum(result.default_series) == 0
 
@@ -296,7 +296,7 @@ class TestFinancialSimulation:
             rule = Timeline(usual_haircuts(config.margin))
             if frozen:
                 rule = rule.since(shock_day, HeldHaircuts())
-            sim = FinancialSimulation.from_config(config, haircut_rule=rule)
+            sim = FinancialSimulation(config, haircut_rule=rule)
             sim.run(shock_day)
             discounts = []
             for day in range(20):

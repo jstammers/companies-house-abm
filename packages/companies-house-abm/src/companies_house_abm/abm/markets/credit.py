@@ -10,6 +10,8 @@ from __future__ import annotations
 from itertools import cycle
 from typing import TYPE_CHECKING
 
+from companies_house_abm.abm.agents.bank import Bank
+from companies_house_abm.abm.agents.firm import Firm
 from companies_house_abm.abm.config import PERIODS_PER_YEAR, ModelConfig
 from companies_house_abm.abm.markets.base import BaseMarket
 
@@ -17,11 +19,6 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from typing import Any
 
-    import numpy as np
-    from numpy.random import Generator
-
-    from companies_house_abm.abm.agents.bank import Bank
-    from companies_house_abm.abm.agents.firm import Firm
     from companies_house_abm.abm.base import ConfiguredModel
 
 
@@ -48,30 +45,7 @@ class CreditMarket(BaseMarket[ModelConfig]):
         self.total_defaults: int = 0
         self.interest_paid: float = 0.0
 
-        self._firms: list[Firm] = []
-        self._banks: list[Bank] = []
-        self._rng: np.random.Generator | None = None
-
-    def set_agents(
-        self,
-        firms: list[Firm],
-        banks: list[Bank],
-        rng: np.random.Generator | None = None,
-    ) -> None:
-        """Register participating agents.
-
-        Args:
-            firms: Firm agents that may demand credit.
-            banks: Bank agents that supply credit.
-            rng: Optional random number generator forwarded to
-                :meth:`~companies_house_abm.abm.agents.bank.Bank.evaluate_loan`
-                to enable stochastic credit scoring.
-        """
-        self._firms = firms
-        self._banks = banks
-        self._rng = rng
-
-    def clear(self, rng: Generator | None = None) -> dict[str, Any]:  # noqa: ARG002
+    def clear(self) -> dict[str, Any]:
         """Clear the credit market.
 
         Each firm has one bank.
@@ -84,10 +58,9 @@ class CreditMarket(BaseMarket[ModelConfig]):
             Aggregate credit market outcomes.
         """
         self._reset_period()
-        if self._banks:
-            self._process_defaults()
-            self._process_payments()
-            self._process_applications()
+        self._process_defaults()
+        self._process_payments()
+        self._process_applications()
         return self.get_state()
 
     def _reset_period(self) -> None:
@@ -101,12 +74,14 @@ class CreditMarket(BaseMarket[ModelConfig]):
         self.interest_paid = 0.0
 
     def _clients(self) -> Iterator[tuple[Firm, Bank]]:
-        """Go through the firms, each with its bank."""
-        return zip(self._firms, cycle(self._banks), strict=False)
+        """Go through the firms, each with its bank. There are none without banks."""
+        firms = self.model.agents_of_type(Firm)
+        banks = self.model.agents_of_type(Bank)
+        return zip(firms, cycle(banks), strict=False)
 
     def _process_defaults(self) -> None:
         """Write off what firms owe that have failed."""
-        lost = dict.fromkeys(self._banks, 0.0)
+        lost = dict.fromkeys(self.model.agents_of_type(Bank), 0.0)
         for firm, bank in self._clients():
             if firm.bankrupt and firm.debt > 0:
                 lost[bank] += firm.debt
@@ -147,7 +122,7 @@ class CreditMarket(BaseMarket[ModelConfig]):
                 amount,
                 borrower_equity=firm.equity,
                 borrower_revenue=firm.turnover,
-                rng=self._rng,
+                rng=self.model.rng,
                 borrower_debt=firm.debt,
             )
 

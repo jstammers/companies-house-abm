@@ -8,8 +8,6 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from typing import Any
 
-    from numpy.random import Generator
-
     from companies_house_abm.abm.base import ConfiguredModel
 
 
@@ -18,7 +16,8 @@ class BaseMarket[C](ABC):
 
     Markets match buyers and sellers, determine prices and quantities,
     and update agent states accordingly.  Like agents, they read their settings
-    from the model.
+    from the model.  They also find the agents that trade there, so a model with
+    the right types of agents can use a market without any further setup.
     """
 
     def __init__(self, model: ConfiguredModel[C]) -> None:
@@ -30,12 +29,8 @@ class BaseMarket[C](ABC):
         return self.model.config
 
     @abstractmethod
-    def clear(self, rng: Generator | None = None) -> dict[str, Any]:
+    def clear(self) -> dict[str, Any]:
         """Execute the market clearing mechanism.
-
-        Args:
-            rng: Optional seeded numpy RNG for reproducible stochastic
-                 decisions within the market.
 
         Returns:
             Dictionary of aggregate market outcomes (e.g. total volume,

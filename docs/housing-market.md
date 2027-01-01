@@ -174,7 +174,6 @@ config = ModelConfig(
 )
 
 sim = Simulation(config)
-sim.initialize_agents()
 result = sim.run()
 ```
 
@@ -189,7 +188,6 @@ from companies_house_abm.abm.model import Simulation
 for max_ltv in [0.75, 0.85, 0.95]:
     config = ModelConfig(mortgage=MortgageConfig(max_ltv=max_ltv))
     sim = Simulation(config)
-    sim.initialize_agents()
     result = sim.run(periods=20)
     final = result.records[-1]
     print(

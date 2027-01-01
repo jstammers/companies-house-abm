@@ -15,15 +15,15 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from companies_house_abm.abm.agents.dealer import Dealer
+from companies_house_abm.abm.agents.investor import LeveragedInvestor
 from companies_house_abm.abm.config import FinancialMarketConfig
 from companies_house_abm.abm.markets.base import BaseMarket
 from companies_house_abm.abm.markets.funding import usual_haircuts
 
 if TYPE_CHECKING:
-    from numpy.random import Generator
+    from mesa.agentset import AbstractAgentSet
 
-    from companies_house_abm.abm.agents.dealer import Dealer
-    from companies_house_abm.abm.agents.investor import LeveragedInvestor
     from companies_house_abm.abm.assets.security import RiskyAsset
     from companies_house_abm.abm.base import ConfiguredModel
 
@@ -31,25 +31,20 @@ if TYPE_CHECKING:
 class AssetMarket(BaseMarket[FinancialMarketConfig]):
     """Clears the leveraged-investor / dealer market on a daily clock."""
 
-    def __init__(self, model: ConfiguredModel[FinancialMarketConfig]) -> None:
+    def __init__(
+        self, model: ConfiguredModel[FinancialMarketConfig], assets: list[RiskyAsset]
+    ) -> None:
+        """Create a market for *assets*."""
         super().__init__(model)
         self.haircut_rule = usual_haircuts(self.config.margin)
-        self.assets: list[RiskyAsset] = []
-        self.investors: list[LeveragedInvestor] = []
-        self.dealer: Dealer | None = None
+        self.assets = assets
         self._day = 0
         self._last_state: dict = {}
 
-    def set_agents(
-        self,
-        assets: list[RiskyAsset],
-        investors: list[LeveragedInvestor],
-        dealer: Dealer,
-    ) -> None:
-        """Register the asset universe, investor population and dealer."""
-        self.assets = assets
-        self.investors = investors
-        self.dealer = dealer
+    @property
+    def investors(self) -> AbstractAgentSet[LeveragedInvestor]:
+        """All investors, those that defaulted included."""
+        return self.model.agents_of_type(LeveragedInvestor)
 
     @property
     def n_assets(self) -> int:
@@ -57,9 +52,9 @@ class AssetMarket(BaseMarket[FinancialMarketConfig]):
 
     @property
     def _dealer(self) -> Dealer:
-        """Non-optional accessor; ``set_agents`` must run before stepping."""
-        assert self.dealer is not None, "AssetMarket.set_agents must be called first"
-        return self.dealer
+        """The dealer, which stands for all of them."""
+        (dealer,) = self.model.agents_of_type(Dealer)
+        return dealer
 
     def _prices(self) -> np.ndarray:
         return np.array([a.price for a in self.assets])
@@ -77,13 +72,14 @@ class AssetMarket(BaseMarket[FinancialMarketConfig]):
     # Within-day sequence (§5.5)
     # ------------------------------------------------------------------
 
-    def _update_fundamentals(self, rng: Generator) -> None:
+    def _update_fundamentals(self) -> None:
         """Step 1: exogenous news — common factor + idiosyncratic shocks.
 
         Any shock applied directly to ``fundamental_value`` between steps is
         priced in at the same point as this news.
         """
         cfg = self.config.assets
+        rng = self.model.rng
         common_shock = rng.normal(0.0, cfg.fundamental_vol) * np.sqrt(
             cfg.common_factor_share
         )
@@ -182,7 +178,7 @@ class AssetMarket(BaseMarket[FinancialMarketConfig]):
                 inv.defaulted = True
             n_defaults += len(failed)
 
-    def step(self, day: int, rng: Generator) -> dict:
+    def step(self, day: int) -> dict:
         """Execute one trading day and return aggregate outcomes.
 
         Volatility is updated from *this* day's realised return (post-trade
@@ -193,7 +189,7 @@ class AssetMarket(BaseMarket[FinancialMarketConfig]):
         self._day = day
         for inv in self.investors:
             inv.start_day()
-        self._update_fundamentals(rng)
+        self._update_fundamentals()
         self._digest_flow()
         self._reprice()
         self._update_haircuts()
@@ -264,11 +260,9 @@ class AssetMarket(BaseMarket[FinancialMarketConfig]):
             "cascade_iterations": cascade_iterations,
         }
 
-    def clear(self, rng: Generator | None = None) -> dict:
-        """``BaseMarket`` interface: advance one day using the given RNG."""
-        if rng is None:
-            rng = np.random.default_rng()
-        return self.step(self._day + 1, rng)
+    def clear(self) -> dict:
+        """``BaseMarket`` interface: advance one day."""
+        return self.step(self._day + 1)
 
     def get_state(self) -> dict:
         """Return the most recently computed daily outcome."""

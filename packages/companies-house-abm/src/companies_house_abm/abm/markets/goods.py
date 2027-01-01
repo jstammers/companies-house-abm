@@ -12,17 +12,15 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from companies_house_abm.abm.agents.firm import Firm
+from companies_house_abm.abm.agents.government import Government
+from companies_house_abm.abm.agents.household import Household
 from companies_house_abm.abm.config import ModelConfig
 from companies_house_abm.abm.markets.base import BaseMarket
 
 if TYPE_CHECKING:
     from typing import Any
 
-    from numpy.random import Generator
-
-    from companies_house_abm.abm.agents.firm import Firm
-    from companies_house_abm.abm.agents.government import Government
-    from companies_house_abm.abm.agents.household import Household
     from companies_house_abm.abm.base import ConfiguredModel
 
 
@@ -52,28 +50,7 @@ class GoodsMarket(BaseMarket[ModelConfig]):
         # register as hyperinflation and destabilise the Taylor rule.
         self._previous_price: float | None = None
 
-        self._firms: list[Firm] = []
-        self._households: list[Household] = []
-        self._government: Government | None = None
-
-    def set_agents(
-        self,
-        firms: list[Firm],
-        households: list[Household],
-        government: Government | None = None,
-    ) -> None:
-        """Register participating agents.
-
-        Args:
-            firms: Firm agents supplying goods.
-            households: Household agents demanding goods.
-            government: Government agent demanding goods.
-        """
-        self._firms = firms
-        self._households = households
-        self._government = government
-
-    def clear(self, rng: Generator | None = None) -> dict[str, Any]:
+    def clear(self) -> dict[str, Any]:
         """Clear the goods market.
 
         1. Compute total demand from households and government.
@@ -84,19 +61,14 @@ class GoodsMarket(BaseMarket[ModelConfig]):
         4. Update firm turnover / inventory.
         5. Return the money for goods that could not be bought.
 
-        Args:
-            rng: Seeded numpy RNG forwarded to :meth:`~Firm.adapt_markup` for
-                 reproducible stochastic markup adjustment.
-
         Returns:
             Aggregate market outcomes.
         """
-        active_firms = [f for f in self._firms if not f.bankrupt]
+        active_firms = [f for f in self.model.agents_of_type(Firm) if not f.bankrupt]
 
         # ---- demand side ----
-        total_demand = sum(h.consumption for h in self._households)
-        if self._government:
-            total_demand += self._government.expenditure
+        total_demand = sum(self.model.agents_of_type(Household).get("consumption"))
+        total_demand += sum(self.model.agents_of_type(Government).get("expenditure"))
 
         # ---- supply side ----
         total_supply = sum(f.inventory * f.price for f in active_firms)
@@ -125,7 +97,7 @@ class GoodsMarket(BaseMarket[ModelConfig]):
             # Firms adapt their markup to the excess demand. It counts up to a limit,
             # because next to an empty stock any demand is infinite.
             firm_excess = float((wanted - available) / max(available, 1e-9))
-            firm.adapt_markup(min(firm_excess, MAX_EXCESS_DEMAND), rng=rng)
+            firm.adapt_markup(min(firm_excess, MAX_EXCESS_DEMAND), rng=self.model.rng)
 
         self._refund_unmet(total_demand)
 
@@ -162,10 +134,10 @@ class GoodsMarket(BaseMarket[ModelConfig]):
         if demand <= 0:
             return
         unmet = 1.0 - self.total_sales / demand
-        for household in self._households:
+        for household in self.model.agents_of_type(Household):
             household.refund(household.consumption * unmet)
-        if self._government:
-            self._government.expenditure *= 1.0 - unmet
+        for government in self.model.agents_of_type(Government):
+            government.expenditure *= 1.0 - unmet
 
     def _preferences(self, firms: list[Firm]) -> np.ndarray:
         """Return how much buyers want to spend at each firm, compared with the others.

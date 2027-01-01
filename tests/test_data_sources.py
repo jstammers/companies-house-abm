@@ -495,8 +495,7 @@ class TestCalibrateHouseholds:
         ):
             cfg = calibrate_households(default)
         # Without API, should return same defaults
-        assert cfg.count == default.count
-        assert cfg.income_distribution == default.income_distribution
+        assert cfg == default
 
     def test_updates_mpc_from_savings_ratio(self) -> None:
 

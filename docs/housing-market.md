@@ -297,50 +297,10 @@ affordability = fetch_affordability_ratio()  # ONS
 prop_config, market_config = calibrate_housing()
 ```
 
-## Configuration Reference
+## Settings
 
-### PropertyConfig
-
-| Parameter | Default | Description |
-|-----------|---------|-------------|
-| `count` | 12,000 | Number of properties in the simulation |
-| `regions` | 11 UK regions | Region labels for heterogeneity |
-| `types` | 4 types | detached, semi_detached, terraced, flat |
-| `type_shares` | (0.16, 0.24, 0.28, 0.32) | Share of each type |
-| `average_price` | £285,000 | UK average house price |
-
-### HousingMarketConfig
-
-| Parameter | Default | Description |
-|-----------|---------|-------------|
-| `search_intensity` | 10 | Properties visited per buyer per period |
-| `initial_markup` | 5% | Initial asking price markup above market value |
-| `price_reduction_rate` | 10% | Price reduction for each quarter without a sale |
-| `max_months_listed` | 6 | Months before an owner gives up |
-| `backward_expectation_weight` | 0.65 | Weight on backward-looking price trend |
-| `expectation_lookback` | 12 | Quarters of price history for expectations |
-| `transaction_cost` | 5% | Transaction costs (stamp duty etc.), paid by the buyer |
-| `maintenance_cost` | 1% | Annual maintenance cost as share of value |
-| `rental_yield` | 4.5% | Gross rental yield |
-| `search_share` | 5% | Share of willing buyers who look for a home in a quarter |
-| `desired_price_to_income` | 4.5 | Price that buyers have in mind, in years of income |
-| `desired_price_spread` | 0.5 | Spread between buyers (standard deviation of the logarithm) |
-
-### MortgageConfig
-
-| Parameter | Default | Description |
-|-----------|---------|-------------|
-| `max_ltv` | 90% | Maximum loan-to-value ratio |
-| `max_dti` | 4.5× | Maximum debt-to-income multiple |
-| `stress_test_buffer` | 3% | Rate buffer for affordability stress test |
-| `default_term_months` | 300 | Default mortgage term (25 years) |
-| `fixed_rate_share` | 75% | Share of new mortgages at fixed rates |
-| `fixed_rate_period` | 24 months | Time before a fixed rate changes to the current one |
-| `mortgage_risk_weight` | 0.35 | Basel risk weight for mortgage assets |
-| `foreclosure_threshold` | 3 months | Arrears before foreclosure |
-| `mortgage_spread` | 1.5% | Spread over policy rate |
-| `initial_holders` | 46% | Share of owners who start with a mortgage |
-| `initial_loan_to_income` | 3.3× | Size of those mortgages when they were new |
+The settings are in the sections `properties`, `housing_market` and `mortgage`. See
+[Settings](settings.md#all-settings) for what each of them means.
 
 ## Simulation Output
 

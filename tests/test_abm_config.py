@@ -1,191 +1,100 @@
-"""Tests for ABM configuration loading."""
+"""Tests for the settings of the models."""
 
 from __future__ import annotations
 
+import ast
 import dataclasses
-from typing import TYPE_CHECKING
+from pathlib import Path
 
+import pytest
 import yaml
+from pydantic import ValidationError
 
-if TYPE_CHECKING:
-    from pathlib import Path
-
+from companies_house_abm.abm import config as config_module
 from companies_house_abm.abm.config import (
-    _DEFAULT_CONFIG_PATH,
-    BankBehaviorConfig,
-    BankConfig,
-    CreditMarketConfig,
-    FirmBehaviorConfig,
-    FirmConfig,
-    FiscalRuleConfig,
-    GoodsMarketConfig,
-    HouseholdBehaviorConfig,
-    HouseholdConfig,
-    HousingMarketConfig,
-    LaborMarketConfig,
+    DEFAULT_CONFIG_PATH,
+    PERCENTILES,
+    FirmProfile,
     ModelConfig,
-    MortgageConfig,
     PropertyConfig,
-    SimulationConfig,
-    TaylorRuleConfig,
-    TransfersConfig,
     load_config,
     save_config,
 )
-
-# ---------------------------------------------------------------------------
-# Defaults
-# ---------------------------------------------------------------------------
+from companies_house_abm.abm.uk_economy import UKEconomyConfig
 
 
-class TestDefaults:
-    def test_simulation_defaults(self):
-        cfg = SimulationConfig()
-        assert cfg.periods == 400
-        assert cfg.time_step == "quarter"
-        assert cfg.seed == 42
-        assert cfg.warm_up_periods == 40
+@pytest.fixture
+def write(tmp_path: Path):
+    """Write settings to a file and return its path."""
 
-    def test_firm_defaults(self):
-        cfg = FirmConfig()
-        assert cfg.sample_size == 1_000
-        assert cfg.entry_rate == 0.02
-        assert len(cfg.sectors) == 13
+    def _write(settings: object) -> Path:
+        path = tmp_path / "settings.yml"
+        path.write_text(yaml.safe_dump(settings))
+        return path
 
-    def test_firm_behavior_defaults(self):
-        cfg = FirmBehaviorConfig()
-        assert cfg.price_markup == 0.15
-        assert cfg.inventory_target_ratio == 0.2
-
-    def test_household_defaults(self):
-        cfg = HouseholdConfig()
-        assert cfg.count == 5_000
-        assert cfg.mpc_mean == 0.8
-
-    def test_household_behavior_defaults(self):
-        cfg = HouseholdBehaviorConfig()
-        assert cfg.job_search_intensity == 0.7
-
-    def test_bank_defaults(self):
-        cfg = BankConfig()
-        assert cfg.count == 10
-        assert cfg.capital_requirement == 0.10
-
-    def test_bank_behavior_defaults(self):
-        cfg = BankBehaviorConfig()
-        assert cfg.base_interest_markup == 0.02
-
-    def test_taylor_rule_defaults(self):
-        cfg = TaylorRuleConfig()
-        assert cfg.inflation_target == 0.02
-        assert cfg.inflation_coefficient == 1.5
-
-    def test_fiscal_rule_defaults(self):
-        cfg = FiscalRuleConfig()
-        assert cfg.spending_gdp_ratio == 0.40
-        assert cfg.tax_rate_corporate == 0.19
-
-    def test_transfers_defaults(self):
-        cfg = TransfersConfig()
-        assert cfg.unemployment_benefit_ratio == 0.4
-
-    def test_goods_market_defaults(self):
-        cfg = GoodsMarketConfig()
-        assert cfg.price_adjustment_speed == 0.1
-
-    def test_labor_market_defaults(self):
-        cfg = LaborMarketConfig()
-        assert cfg.matching_efficiency == 0.6
-
-    def test_credit_market_defaults(self):
-        cfg = CreditMarketConfig()
-        assert cfg.rationing is True
-
-    def test_property_config_defaults(self):
-        cfg = PropertyConfig()
-        assert cfg.count == 12_000
-        assert cfg.average_price == 285_000.0
-        assert len(cfg.regions) == 11
-        assert len(cfg.types) == 4
-        assert len(cfg.type_shares) == 4
-
-    def test_housing_market_config_defaults(self):
-        cfg = HousingMarketConfig()
-        assert cfg.search_intensity == 10
-        assert cfg.initial_markup == 0.05
-        assert cfg.backward_expectation_weight == 0.65
-
-    def test_mortgage_config_defaults(self):
-        cfg = MortgageConfig()
-        assert cfg.max_ltv == 0.90
-        assert cfg.max_dti == 4.5
-        assert cfg.default_term_months == 300
-        assert cfg.mortgage_risk_weight == 0.35
-
-    def test_model_config_defaults(self):
-        cfg = ModelConfig()
-        assert cfg.simulation.periods == 400
-        assert cfg.firms.sample_size == 1_000
-        assert cfg.properties.count == 12_000
-        assert cfg.housing_market.search_intensity == 10
-        assert cfg.mortgage.max_ltv == 0.90
+    return _write
 
 
-# ---------------------------------------------------------------------------
-# Loading from YAML
-# ---------------------------------------------------------------------------
+class TestUsualValues:
+    def test_a_profile_has_a_value_at_every_percentile(self):
+        profile = FirmProfile("health")
+        assert len(profile.employees) == len(profile.cash) == len(PERCENTILES)
+
+    def test_every_type_of_home_has_a_share(self):
+        homes = PropertyConfig()
+        assert len(homes.types) == len(homes.type_shares)
+        assert sum(homes.type_shares) == pytest.approx(1)
 
 
 class TestLoadConfig:
-    def test_load_default_config(self):
-        cfg = load_config()
-        assert cfg.simulation.periods == 400
-        assert cfg.firms.sample_size == 1_000
-        assert cfg.households.count == 5_000
-        assert cfg.banks.count == 10
-        assert cfg.taylor_rule.inflation_target == 0.02
-        assert cfg.fiscal_rule.spending_gdp_ratio == 0.40
-
-    def test_default_file_matches_dataclass_defaults(self):
-        path = _DEFAULT_CONFIG_PATH / "model_parameters.yml"
-        assert path.exists()
+    def test_the_default_file_only_adds_the_measured_firms(self):
         config = load_config()
-        assert config == load_config(path)
-        # Measured from company accounts, so only in the file
+        assert config == load_config(DEFAULT_CONFIG_PATH)
         assert config.firms.profiles
         firms = dataclasses.replace(config.firms, profiles=())
         assert dataclasses.replace(config, firms=firms) == ModelConfig()
 
-    def test_load_custom_config(self, tmp_path: Path):
-        custom = {
-            "simulation": {"periods": 100, "seed": 99},
-            "agents": {
-                "firms": {"sample_size": 500, "entry_rate": 0.05},
-                "households": {"count": 200},
-                "banks": {"count": 3},
-            },
+    def test_an_installed_package_has_the_usual_values(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(config_module, "DEFAULT_CONFIG_PATH", tmp_path / "none.yml")
+        assert load_config() == ModelConfig()
+
+    def test_a_file_only_needs_what_differs(self, write):
+        settings = {
+            "firms": {"sample_size": 500},
+            "properties": {"types": ["flat"], "type_shares": [1]},
+            "financial_market": {"margin": {"haircut_min": 0.1}},
         }
-        config_path = tmp_path / "test_config.yml"
-        with config_path.open("w") as fh:
-            yaml.dump(custom, fh)
+        config = load_config(write(settings))
+        assert config.firms.sample_size == 500
+        assert config.properties.types == ("flat",)
+        assert config.financial_market.margin.haircut_min == 0.1
 
-        cfg = load_config(config_path)
-        assert cfg.simulation.periods == 100
-        assert cfg.simulation.seed == 99
-        assert cfg.firms.sample_size == 500
-        assert cfg.firms.entry_rate == 0.05
-        assert cfg.households.count == 200
-        assert cfg.banks.count == 3
+        usual = ModelConfig()
+        assert config.firms.exit_threshold == usual.firms.exit_threshold
+        assert config.households == usual.households
 
-    def test_load_missing_file_returns_defaults(self, tmp_path: Path):
-        cfg = load_config(tmp_path / "nonexistent.yml")
-        assert cfg.simulation.periods == 400
+    def test_an_empty_file_gives_the_usual_values(self, write):
+        assert load_config(write(None)) == ModelConfig()
 
-    def test_load_empty_file_returns_defaults(self, tmp_path: Path):
-        path = tmp_path / "empty.yml"
-        path.write_text("")
-        cfg = load_config(path)
-        assert cfg.simulation.periods == 400
+    def test_a_file_that_does_not_exist_is_an_error(self, tmp_path: Path):
+        with pytest.raises(FileNotFoundError):
+            load_config(tmp_path / "nonexistent.yml")
+
+    @pytest.mark.parametrize(
+        ("settings", "name"),
+        [
+            ({"frims": {}}, "frims"),
+            ({"firms": {"sample_sizes": 5}}, "firms.sample_sizes"),
+            ({"firms": {"sample_size": "many"}}, "firms.sample_size"),
+            (
+                {"financial_market": {"assets": {"counts": 5}}},
+                "financial_market.assets.counts",
+            ),
+        ],
+    )
+    def test_a_mistake_is_reported_by_name(self, write, settings, name):
+        with pytest.raises(ValidationError, match=f"\n{name}\n"):
+            load_config(write(settings))
 
     def test_saved_config_loads_back_unchanged(self, tmp_path: Path):
         """Every setting is changed, so one that is lost on the way shows up."""
@@ -205,36 +114,29 @@ class TestLoadConfig:
                 return tuple(change(item) for item in value)
             return f"{value}_changed"
 
-        config = change(ModelConfig())
+        config = change(load_config())
         path = tmp_path / "saved.yml"
         save_config(config, path)
         assert load_config(path) == config
 
-    def test_sectors_converted_to_tuple(self):
-        cfg = load_config()
-        assert isinstance(cfg.firms.sectors, tuple)
 
-    def test_load_housing_config(self):
-        cfg = load_config()
-        assert cfg.properties.count == 12_000
-        assert isinstance(cfg.properties.regions, tuple)
-        assert isinstance(cfg.properties.types, tuple)
-        assert isinstance(cfg.properties.type_shares, tuple)
-        assert cfg.housing_market.search_intensity == 10
-        assert cfg.mortgage.max_ltv == 0.90
+def _names(settings: object) -> set[str]:
+    """Return the name of every setting, without the names of the sections."""
+    names = set()
+    for field in dataclasses.fields(settings):
+        value = getattr(settings, field.name)
+        names |= _names(value) if dataclasses.is_dataclass(value) else {field.name}
+    return names
 
-    def test_load_custom_housing_config(self, tmp_path: Path):
-        custom = {
-            "agents": {"properties": {"count": 5000, "average_price": 300000}},
-            "markets": {"housing": {"search_intensity": 20}},
-            "behavior": {"banks": {"mortgage": {"max_ltv": 0.85}}},
-        }
-        config_path = tmp_path / "housing_config.yml"
-        with config_path.open("w") as fh:
-            yaml.dump(custom, fh)
 
-        cfg = load_config(config_path)
-        assert cfg.properties.count == 5000
-        assert cfg.properties.average_price == 300_000.0
-        assert cfg.housing_market.search_intensity == 20
-        assert cfg.mortgage.max_ltv == 0.85
+def test_every_setting_is_used() -> None:
+    """A setting that nothing reads looks as if it did something."""
+    package = Path(config_module.__file__).parent
+    read = {
+        node.attr
+        for path in package.rglob("*.py")
+        for node in ast.walk(ast.parse(path.read_text()))
+        if isinstance(node, ast.Attribute)
+    }
+    assert _names(ModelConfig()) - read == set()
+    assert _names(UKEconomyConfig()) - read == set()

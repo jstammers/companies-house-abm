@@ -69,6 +69,7 @@ nav:
   - UK Data Module Reference: uk-data-reference.md
   - ABM Design: abm-design.md
   - Modelling Approach: modelling-approach.md
+  - Settings: settings.md
   - Policies: policies.md
   - Run a Model Many Times: running-models.md
   - Toy UK Economy: uk-economy.md
@@ -79,3 +80,4 @@ nav:
   - Stochastic Behaviour & Bounded Rationality: stochastic-bounded-rationality.md
   - API Reference: api.md
   - Contributing: contributing.md
+  - Handover: handover.md

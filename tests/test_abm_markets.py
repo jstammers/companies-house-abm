@@ -27,7 +27,7 @@ from companies_house_abm.abm.markets.labor import LaborMarket
 
 def _model(**settings: Any) -> ConfiguredModel[ModelConfig]:
     """A model without agents, to give the settings."""
-    return ConfiguredModel(ModelConfig(**settings))
+    return ConfiguredModel(ModelConfig(**settings), seed=1)
 
 
 def _make_firms(model: ConfiguredModel[ModelConfig], n: int = 3) -> list[Firm]:

@@ -358,60 +358,8 @@ src/companies_house_abm/
 
 ### 6.3 Configuration System
 
-Use a simple YAML configuration file:
-
-```yaml
-# config/model_parameters.yml
-simulation:
-  periods: 400  # 100 years quarterly
-  time_step: "quarter"
-  seed: 42
-
-agents:
-  firms:
-    sample_size: 50000
-    sectors: ["manufacturing", "services", "construction", ...]
-    entry_rate: 0.02  # per period
-    exit_threshold: -0.5  # equity/assets ratio
-
-  households:
-    count: 10000
-    income_distribution: "lognormal"
-    mpc_mean: 0.8
-    mpc_std: 0.1
-
-  banks:
-    count: 10
-    capital_requirement: 0.10
-    risk_weight: 1.0
-
-markets:
-  goods:
-    price_adjustment_speed: 0.1
-    inventory_target: 0.2  # of expected sales
-
-  labor:
-    wage_stickiness: 0.8
-    matching_efficiency: 0.3
-
-  credit:
-    base_rate: 0.01
-    risk_spread: 0.05
-    rationing_threshold: 0.5
-
-policy:
-  central_bank:
-    taylor_rule:
-      inflation_coefficient: 1.5
-      output_gap_coefficient: 0.5
-      smoothing: 0.8
-
-  government:
-    spending_gdp_ratio: 0.40
-    tax_rate_corporate: 0.19
-    tax_rate_income: 0.20
-    deficit_target: 0.03
-```
+Frozen dataclasses define every setting once, and a YAML file can change some of them: see
+[Settings](settings.md).
 
 ## 7. Key Features and Extensions
 

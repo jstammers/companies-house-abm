@@ -1,379 +1,68 @@
-# Model Parameters Configuration
+# Settings of the simulation that differ from the usual values.
 #
-# This file contains parameters for the agent-based model of the UK economy.
-# Parameters are organized by component and follow conventions from complexity
-# economics and stock-flow consistent modeling literature.
+# The names are those of ModelConfig in companies_house_abm/abm/config.py, which also says
+# what each setting means and what it usually holds. For example:
+#
+# simulation:
+#   periods: 80
+# firm_behavior:
+#   price_markup: 0.20
 
-# Simulation settings
-simulation:
-  periods: 400  # Number of time steps (e.g., 400 quarters = 100 years)
-  time_step: "quarter"  # Time unit: "quarter", "month", or "year"
-  seed: 42  # Random seed for reproducibility
-  warm_up_periods: 40  # Number of periods to discard for initial transients
-
-# Agent populations and initialization
-agents:
-  firms:
-    sample_size: 1000  # Number of firm agents
-    sampling_strategy: "stratified"  # "stratified" by sector/size or "random"
-    sectors:  # Sector classifications (can map to SIC codes)
-      - "agriculture"
-      - "manufacturing"
-      - "construction"
-      - "wholesale_retail"
-      - "transport"
-      - "hospitality"
-      - "information_communication"
-      - "financial"
-      - "professional_services"
-      - "public_admin"
-      - "education"
-      - "health"
-      - "other_services"
-    size_classes:  # Based on number of employees
-      micro: [0, 9]
-      small: [10, 49]
-      medium: [50, 249]
-      large: [250, 999999]
-    entry_rate: 0.02  # Proportion of firms entering per period (gross)
-    exit_threshold: -0.5  # Equity/assets ratio triggering bankruptcy
-    # UK employers measured from Companies House accounts for 2025, weighted to the
-    # official number of businesses of each size (calibration/firms.py). Employees and
-    # cash per employee (GBP) are at percentiles 1, 10, 25, 50, 75, 90, 99 and 99.9.
-    # Update with `companies_house_abm calibrate`.
-    profiles:
-      - sector: "agriculture"
-        share: 0.0126
-        employees: [2, 2, 2, 3, 6, 14, 99, 355]
-        cash: [0, 252, 2460, 12800, 49500, 138000, 679000, 2890000]
-      - sector: "manufacturing"
-        share: 0.0705
-        employees: [2, 2, 2, 5, 13, 33, 204, 861]
-        cash: [0, 408, 2330, 9320, 28200, 70200, 410000, 2470000]
-      - sector: "construction"
-        share: 0.1369
-        employees: [2, 2, 2, 3, 5, 11, 56, 286]
-        cash: [0, 322, 2200, 9350, 30400, 80600, 438000, 1660000]
-      - sector: "wholesale_retail"
-        share: 0.1408
-        employees: [2, 2, 2, 4, 7, 15, 86, 486]
-        cash: [0, 384, 1950, 7810, 25300, 66800, 375000, 1650000]
-      - sector: "transport"
-        share: 0.0291
-        employees: [2, 2, 2, 3, 7, 20, 151, 703]
-        cash: [0, 190, 1230, 5210, 17900, 52500, 359000, 1650000]
-      - sector: "hospitality"
-        share: 0.0795
-        employees: [2, 2, 3, 6, 12, 26, 192, 1120]
-        cash: [0, 204, 762, 2440, 6850, 17900, 148000, 818000]
-      - sector: "information_communication"
-        share: 0.069
-        employees: [2, 2, 2, 2, 4, 12, 76, 415]
-        cash: [0, 432, 2940, 12100, 36900, 96500, 589000, 2220000]
-      - sector: "financial"
-        share: 0.1115
-        employees: [2, 2, 2, 2, 3, 6, 100, 720]
-        cash: [0.265, 234, 1600, 8050, 32700, 106000, 838000, 4270000]
-      - sector: "professional_services"
-        share: 0.1972
-        employees: [2, 2, 2, 3, 6, 16, 189, 1100]
-        cash: [0, 292, 1960, 8870, 28700, 78000, 484000, 2240000]
-      - sector: "public_admin"
-        share: 0.0015
-        employees: [2, 2, 2, 3, 10, 30, 282, 888]
-        cash: [0, 228, 1220, 5130, 17500, 44700, 250000, 678000]
-      - sector: "education"
-        share: 0.0191
-        employees: [2, 2, 2, 4, 13, 30, 149, 579]
-        cash: [0, 241, 1260, 4730, 13300, 34700, 226000, 1130000]
-      - sector: "health"
-        share: 0.0513
-        employees: [2, 2, 2, 4, 17, 50, 302, 1040]
-        cash: [0, 287, 1430, 5110, 16500, 49200, 327000, 1500000]
-      - sector: "other_services"
-        share: 0.0809
-        employees: [2, 2, 2, 3, 5, 12, 84, 558]
-        cash: [0, 205, 1050, 4350, 16600, 53100, 392000, 2070000]
-
-  households:
-    count: 5000  # Number of household agents
-    income_distribution: "lognormal"  # Distribution type
-    income_mean: 35000  # Annual income mean (GBP)
-    income_std: 15000  # Annual income standard deviation
-    wealth_distribution: "pareto"  # Wealth distribution
-    wealth_shape: 1.5  # Pareto alpha parameter
-    mpc_mean: 0.8  # Mean marginal propensity to consume
-    mpc_std: 0.1  # Std dev of MPC across households
-
-  banks:
-    count: 10  # Number of banking agents
-    capital_requirement: 0.10  # Regulatory capital ratio (Basel III)
-    reserve_requirement: 0.01  # Required reserves as fraction of deposits
-    risk_weight: 1.0  # Risk weight for standard loans
-
-  central_bank:
-    exists: true  # Whether to include central bank agent
-
-  government:
-    exists: true  # Whether to include government agent
-
-  properties:
-    count: 12000  # Number of housing units (> households for vacancy)
-    regions:
-      - "london"
-      - "south_east"
-      - "east"
-      - "south_west"
-      - "west_midlands"
-      - "east_midlands"
-      - "north_west"
-      - "north_east"
-      - "yorkshire"
-      - "scotland"
-      - "wales"
-    types:
-      - "detached"
-      - "semi_detached"
-      - "terraced"
-      - "flat"
-    type_shares: [0.16, 0.24, 0.28, 0.32]
-    average_price: 285000  # UK average house price (GBP, 2024)
-
-# Behavioral parameters
-behavior:
-  firms:
-    price_markup: 0.15  # Average markup over unit costs
-    markup_adjustment_speed: 0.1  # Speed of markup adaptation
-    inventory_target_ratio: 0.2  # Target inventory as fraction of expected sales
-    capacity_utilization_target: 0.85  # Desired capacity utilization
-    investment_sensitivity: 2.0  # Sensitivity of investment to profitability
-    wage_adjustment_speed: 0.05  # Speed of wage adjustments
-    # Bounded rationality: satisficing markup heuristic (Simon 1955)
-    satisficing_aspiration_rate: 0.5  # Target profit/turnover ratio
-    satisficing_window: 4  # Quarters of history for rolling aspiration
-    markup_noise_std: 0.0  # Std dev of markup adjustment noise (0 = off)
-
-  households:
-    job_search_intensity: 0.7  # Fraction of unemployed searching per period
-    reservation_wage_ratio: 0.9  # Reservation wage as fraction of market wage
-    consumption_smoothing: 0.7  # Weight on permanent vs current income
-    # Bounded rationality: adaptive expectations (Dosi et al. 2010)
-    expectation_adaptation_speed: 0.3  # EMA weight on new income observation
-
-  banks:
-    base_interest_markup: 0.02  # Markup over policy rate for loans
-    risk_premium_sensitivity: 0.05  # How risk affects interest rates
-    lending_threshold: 0.3  # Minimum debt service coverage ratio
-    capital_buffer: 0.02  # Capital that banks aim for on top of the requirement
-    running_costs: 0.54  # Share of the interest margin (UK banks, 2023-24)
-    # Bounded rationality: noisy composite credit scoring (Gabaix 2014)
-    credit_score_noise_std: 0.0  # Std dev of credit score noise (0 = off)
-    mortgage:
-      max_ltv: 0.90  # FPC LTV limit
-      max_dti: 4.5  # FPC flow limit (max debt-to-income multiple)
-      stress_test_buffer: 0.03  # BoE stress test: affordability at rate + 3%
-      default_term_months: 300  # 25 years
-      fixed_rate_share: 0.75  # 75% of new mortgages are fixed rate
-      fixed_rate_period: 24  # 2-year fixed period
-      mortgage_risk_weight: 0.35  # Basel standardised for UK residential
-      foreclosure_threshold: 3  # Months in arrears before foreclosure
-      mortgage_spread: 0.015  # Spread over Bank Rate for mortgage pricing
-      initial_holders: 0.46  # Owners with a mortgage at the start (EHS 2023-24: 30% of 65%)
-      initial_loan_to_income: 3.3  # Size of these mortgages when new (ONS, 2024)
-
-# Market mechanisms
-markets:
-  goods:
-    market_structure: "monopolistic_competition"  # Or "perfect_competition"
-    price_adjustment_speed: 0.1  # Speed of price adjustments
-    quantity_adjustment_speed: 0.3  # Speed of production adjustments
-    search_intensity: 0.5  # Consumer search effort
-
-  labor:
-    wage_stickiness: 0.8  # Persistence of nominal wages (0=flexible, 1=rigid)
-    matching_efficiency: 0.6  # Efficiency of job matching process
-    separation_rate: 0.025  # Exogenous job separation rate (≈ 10 % annual at quarterly freq)
-    phillips_curve_slope: -0.5  # Wage response to unemployment gap
-    pay_growth: 0.005  # Rise in pay and rents per quarter: 2% a year, like the inflation target
-
-  credit:
-    rationing: true  # Whether credit rationing can occur
-    collateral_requirement: 0.5  # Required collateral as fraction of loan
-
-  housing:
-    search_intensity: 10  # Properties visited per buyer per period
-    initial_markup: 0.05  # Seller asks 5% above recent comparables
-    price_reduction_rate: 0.10  # 10% price reduction per unsold period
-    max_months_listed: 6  # Delist after 6 months
-    backward_expectation_weight: 0.65  # Weight on extrapolative expectations
-    expectation_lookback: 12  # Periods of price history for expectations
-    transaction_cost: 0.05  # Stamp duty + fees as fraction of price
-    maintenance_cost: 0.01  # Annual maintenance as fraction of value
-    rental_yield: 0.045  # Average gross rental yield
-    search_share: 0.05  # Share of willing buyers who look for a home in a period
-    # Price that buyers have in mind (Baptista et al. 2016, equation 3)
-    desired_price_to_income: 4.5  # In years of household income
-    desired_price_spread: 0.5  # Std dev of its logarithm between buyers
-
-  interbank:
-    active: true  # Whether interbank market operates
-    overnight_rate_spread: 0.001  # Spread around policy rate
-
-# Policy rules and parameters
-policy:
-  central_bank:
-    taylor_rule:
-      active: true
-      inflation_target: 0.02  # 2% annual inflation target
-      inflation_coefficient: 1.5  # Response to inflation gap (>1 for stability)
-      output_gap_coefficient: 0.5  # Response to output gap
-      interest_rate_smoothing: 0.8  # Degree of interest rate smoothing
-      lower_bound: 0.001  # Effective lower bound (0.1%)
-    quantitative_easing:
-      active: false
-      asset_purchases: 0.0  # As fraction of GDP per period
-
-  government:
-    fiscal_rule:
-      active: true
-      spending_gdp_ratio: 0.40  # Government spending as fraction of GDP
-      tax_rate_corporate: 0.19  # Corporate tax rate
-      tax_rate_income_base: 0.20  # Base income tax rate
-      tax_progressivity: 0.1  # Progressive tax parameter
-      deficit_target: 0.03  # Target deficit as fraction of GDP
-      deficit_adjustment_speed: 0.1  # Fiscal adjustment speed
-    transfers:
-      unemployment_benefit_ratio: 0.4  # Replacement rate for unemployed
-      pension_ratio: 0.3  # Pension as fraction of average wage
-    automatic_stabilizers: true  # Whether automatic stabilizers are active
-
-# Network structure
-networks:
-  supply_chain:
-    type: "input_output"  # "input_output", "random", "scale_free"
-    io_table_source: "ons"  # Use ONS input-output tables
-    rewiring_probability: 0.01  # Rate of supply chain relationship changes
-
-  credit:
-    type: "preferential_attachment"  # How bank-firm links form
-    average_degree: 2  # Average number of bank relationships per firm
-    concentration: 0.3  # Degree of concentration in lending
-
-# Shocks and scenarios
-shocks:
-  demand_shock:
-    active: false
-    period: 100
-    magnitude: -0.1  # -10% demand shock
-    duration: 4  # Number of periods
-
-  productivity_shock:
-    active: false
-    period: 150
-    magnitude: 0.05  # +5% productivity shock
-    sectors: ["all"]  # Or list specific sectors
-
-  financial_shock:
-    active: false
-    period: 200
-    type: "credit_crunch"  # "credit_crunch", "bank_failure"
-    magnitude: 0.5  # Reduction in credit availability
-
-  policy_change:
-    active: false
-    period: 250
-    type: "interest_rate"  # "interest_rate", "government_spending", "tax_rate"
-    new_value: 0.05
-
-# Output and data collection
-output:
-  collect_micro_data: true  # Whether to save individual agent data
-  collection_frequency: 1  # Collect data every N periods
-  aggregate_statistics:
-    - "gdp"
-    - "unemployment_rate"
-    - "inflation"
-    - "wage_growth"
-    - "interest_rate"
-    - "government_deficit"
-    - "bank_capital_ratio"
-    - "firm_bankruptcies"
-  distributional_statistics:
-    - "firm_size_distribution"
-    - "firm_growth_distribution"
-    - "income_inequality"
-    - "wealth_inequality"
-  network_statistics:
-    - "supply_chain_centrality"
-    - "credit_network_density"
-    - "systemic_risk_index"
-
-# Validation targets (UK data for calibration)
-validation:
-  gdp_growth_mean: 0.005  # Quarterly GDP growth (~2% annual)
-  gdp_growth_std: 0.01  # Volatility of GDP growth
-  unemployment_mean: 0.045  # Average unemployment rate (4.5%)
-  inflation_mean: 0.02  # Target inflation (2%)
-  inflation_std: 0.005  # Inflation volatility
-  firm_size_pareto_alpha: 1.06  # Zipf exponent for firm size distribution
-  wage_share: 0.55  # Labor share of income
-  investment_gdp_ratio: 0.17  # Investment as fraction of GDP
-  government_debt_gdp: 0.85  # Government debt to GDP ratio
-  # Housing validation targets
-  homeownership_rate: 0.64  # English Housing Survey
-  average_house_price: 285000  # ONS UK HPI 2024
-  price_to_income_ratio: 8.3  # ONS Affordability
-  house_price_growth_mean: 0.035  # Annual, ONS HPI long-run
-  house_price_growth_std: 0.06  # ONS HPI
-  mortgage_ltv_mean: 0.70  # BoE MLAR
-  mortgage_arrears_rate: 0.01  # BoE FSR
-  rental_yield: 0.045  # ONS Rental Index
-
-# Technical settings
-technical:
-  scheduler_type: "staged_activation"  # "random", "staged_activation", "simultaneous"
-  numerical_tolerance: 1e-6  # Tolerance for stock-flow consistency checks
-  max_iterations: 100  # Max iterations for market clearing algorithms
-  logging_level: "INFO"  # "DEBUG", "INFO", "WARNING", "ERROR"
-
-# Financial-crash module (docs/financial-market-crash.md, Phase 1).
-# Standalone daily leveraged-asset market — independent of `simulation:`
-# above, which drives the quarterly real-economy model.
-financial:
-  days: 1000  # trading days per run
-  seed: 42
-  assets:
-    count: 8
-    classes: ["equity", "gilt", "corporate_bond"]
-    fundamental_drift: 0.0002  # per day
-    fundamental_vol: 0.01  # per day
-    common_factor_share: 0.5
-    initial_price: 100.0
-    initial_daily_volume: 20000.0
-    volatility_ewma_lambda: 0.94
-    volatility_floor: 0.001
-  investors:
-    count: 200
-    target_leverage_mean: 3.0
-    target_leverage_std: 1.0
-    portfolio_overlap: 0.6
-    basket_size: 4
-    rebalancing_speed: 0.25
-    mispricing_sensitivity: 5.0
-  margin:
-    haircut_min: 0.05
-    haircut_max: 0.50
-    var_multiplier: 7.4  # 99% VaR over a 10-day close-out: 2.33 * sqrt(10)
-    max_liquidation_rate: 0.25
-    margin_call_multiple: 1.15
-    procyclical_haircuts: true
-  liquidity:
-    impact_coefficient: 0.75  # Y in the square-root law (Toth et al. 2011)
-    persistent_impact_share: 0.7  # reversed only by slow capital (Duffie 2010)
-    resiliency: 0.20  # fast flow digested per day
-    slow_resiliency: 0.02  # slow flow digested per day
-    dealer_count: 5
-    dealer_capital_per_dealer: 5000000.0
-    dealer_inventory_limit_ratio: 0.02
-    slow_capital_replenishment: 0.05
-    cascade_iterations: 5
+firms:
+  # UK employers measured from Companies House accounts for 2025, weighted to the
+  # official number of businesses of each size (calibration/firms.py). Employees and
+  # cash per employee (GBP) are at percentiles 1, 10, 25, 50, 75, 90, 99 and 99.9.
+  # Update with `companies_house_abm calibrate`.
+  profiles:
+    - sector: "agriculture"
+      share: 0.0126
+      employees: [2, 2, 2, 3, 6, 14, 99, 355]
+      cash: [0, 252, 2460, 12800, 49500, 138000, 679000, 2890000]
+    - sector: "manufacturing"
+      share: 0.0705
+      employees: [2, 2, 2, 5, 13, 33, 204, 861]
+      cash: [0, 408, 2330, 9320, 28200, 70200, 410000, 2470000]
+    - sector: "construction"
+      share: 0.1369
+      employees: [2, 2, 2, 3, 5, 11, 56, 286]
+      cash: [0, 322, 2200, 9350, 30400, 80600, 438000, 1660000]
+    - sector: "wholesale_retail"
+      share: 0.1408
+      employees: [2, 2, 2, 4, 7, 15, 86, 486]
+      cash: [0, 384, 1950, 7810, 25300, 66800, 375000, 1650000]
+    - sector: "transport"
+      share: 0.0291
+      employees: [2, 2, 2, 3, 7, 20, 151, 703]
+      cash: [0, 190, 1230, 5210, 17900, 52500, 359000, 1650000]
+    - sector: "hospitality"
+      share: 0.0795
+      employees: [2, 2, 3, 6, 12, 26, 192, 1120]
+      cash: [0, 204, 762, 2440, 6850, 17900, 148000, 818000]
+    - sector: "information_communication"
+      share: 0.069
+      employees: [2, 2, 2, 2, 4, 12, 76, 415]
+      cash: [0, 432, 2940, 12100, 36900, 96500, 589000, 2220000]
+    - sector: "financial"
+      share: 0.1115
+      employees: [2, 2, 2, 2, 3, 6, 100, 720]
+      cash: [0.265, 234, 1600, 8050, 32700, 106000, 838000, 4270000]
+    - sector: "professional_services"
+      share: 0.1972
+      employees: [2, 2, 2, 3, 6, 16, 189, 1100]
+      cash: [0, 292, 1960, 8870, 28700, 78000, 484000, 2240000]
+    - sector: "public_admin"
+      share: 0.0015
+      employees: [2, 2, 2, 3, 10, 30, 282, 888]
+      cash: [0, 228, 1220, 5130, 17500, 44700, 250000, 678000]
+    - sector: "education"
+      share: 0.0191
+      employees: [2, 2, 2, 4, 13, 30, 149, 579]
+      cash: [0, 241, 1260, 4730, 13300, 34700, 226000, 1130000]
+    - sector: "health"
+      share: 0.0513
+      employees: [2, 2, 2, 4, 17, 50, 302, 1040]
+      cash: [0, 287, 1430, 5110, 16500, 49200, 327000, 1500000]
+    - sector: "other_services"
+      share: 0.0809
+      employees: [2, 2, 2, 3, 5, 12, 84, 558]
+      cash: [0, 205, 1050, 4350, 16600, 53100, 392000, 2070000]

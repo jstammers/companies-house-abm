@@ -18,6 +18,7 @@ from companies_house_abm.abm.config import (
     BankBehaviorConfig,
     BankConfig,
     FirmBehaviorConfig,
+    FirmConfig,
     FiscalRuleConfig,
     HouseholdBehaviorConfig,
     ModelConfig,
@@ -29,7 +30,7 @@ from companies_house_abm.abm.rules import FlatTax, TaylorRule
 
 def _model(**settings: Any) -> ConfiguredModel[ModelConfig]:
     """A model without agents, to give the settings."""
-    return ConfiguredModel(ModelConfig(**settings))
+    return ConfiguredModel(ModelConfig(**settings), seed=1)
 
 
 # ---------------------------------------------------------------------------
@@ -75,6 +76,13 @@ class TestFirm:
             equity=230_000.0,
         )
         firm.step()
+
+    @pytest.mark.parametrize(("equity", "fails"), [(-490.0, False), (-510.0, True)])
+    def test_fails_when_equity_is_below_the_exit_threshold(self, equity, fails):
+        model = _model(firms=FirmConfig(exit_threshold=-0.5))
+        firm = Firm(model, capital=1000.0, equity=equity)
+        firm.step()
+        assert firm.bankrupt is fails
 
     def test_step_bankrupt_firm_is_noop(self):
         firm = Firm(_model(), employees=5, turnover=100.0, capital=1000.0)

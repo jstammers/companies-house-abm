@@ -37,8 +37,7 @@ cannot generate.
 | **Financial shock** | Sudden tightening of bank lending standards | Step-change in `BankBehaviorConfig.lending_threshold`; recovers at exponential rate |
 | **Policy shock** | Surprise deviation from Taylor rule | Additive noise on the central bank rate target, drawn from N(0, σ_mp) |
 
-These are already partially scaffolded in `config/model_parameters.yml` under the
-`shocks` key but are all disabled. Enabling them requires:
+None of these exists yet. They require:
 
 1. A `ShockSchedule` dataclass in `config.py` that holds shock timing, magnitude, and
    duration.
@@ -179,7 +178,7 @@ output_gap_observation_noise: 0.010   # 1 pp std deviation
 
 ### Phase 1 — Infrastructure (no behaviour change yet)
 
-1. Add `ShockSchedule` dataclass to `config.py` and wire into `model_parameters.yml`.
+1. Add `ShockSchedule` dataclass to `config.py`, as a section of `ModelConfig`.
 2. Add `ShockManager` class to `abm/shocks.py` with an `apply(sim, period)` method.
 3. Add per-agent RNG streams derived from the global seed (each agent gets its own
    `np.random.default_rng(seed + agent_index)`) to ensure reproducibility when the
@@ -203,7 +202,7 @@ output_gap_observation_noise: 0.010   # 1 pp std deviation
 
 ### Phase 4 — Aggregate shocks and calibration
 
-13. Activate the `shocks` block in `model_parameters.yml` with UK-calibrated values.
+13. Set the shocks to UK-calibrated values.
 14. Run ensemble simulations (different seeds) to quantify uncertainty bands around
     macro trajectories.
 15. Compare unconditional moments (output volatility, inflation persistence, Okun

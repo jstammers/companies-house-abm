@@ -1,6 +1,6 @@
 import marimo
 
-__generated_with = "0.10.0"
+__generated_with = "0.26.1"
 app = marimo.App(width="medium")
 
 
@@ -27,19 +27,21 @@ def _(mo):
 
     from companies_house_abm.abm.agents.central_bank import CentralBank
     from companies_house_abm.abm.agents.government import Government
+    from companies_house_abm.abm.base import ConfiguredModel
     from companies_house_abm.abm.config import (
         FiscalRuleConfig,
+        ModelConfig,
         TaylorRuleConfig,
-        TransfersConfig,
     )
 
     mo.md("## 1. Taylor Rule Explorer")
     return (
         CentralBank,
+        ConfiguredModel,
         FiscalRuleConfig,
         Government,
+        ModelConfig,
         TaylorRuleConfig,
-        TransfersConfig,
         np,
         plt,
     )
@@ -65,7 +67,17 @@ def _(mo):
 
 
 @app.cell
-def _(CentralBank, TaylorRuleConfig, np, pi_coef, plt, smoothing, y_coef):
+def _(
+    CentralBank,
+    ConfiguredModel,
+    ModelConfig,
+    TaylorRuleConfig,
+    np,
+    pi_coef,
+    plt,
+    smoothing,
+    y_coef,
+):
     cfg_taylor = TaylorRuleConfig(
         inflation_coefficient=pi_coef.value,
         output_gap_coefficient=y_coef.value,
@@ -78,11 +90,13 @@ def _(CentralBank, TaylorRuleConfig, np, pi_coef, plt, smoothing, y_coef):
     inflation_path += rng.normal(0, 0.002, 80)
     output_gap_path = 0.005 * np.sin(np.linspace(0, 3 * np.pi, 80))
 
-    cb = CentralBank(taylor_rule=cfg_taylor)
+    # Agents read their settings from the model that they belong to
+    cb = CentralBank(ConfiguredModel(ModelConfig(taylor_rule=cfg_taylor)))
     rate_path = []
 
     for pi_val, yg in zip(inflation_path, output_gap_path, strict=True):
-        cb.update_observations(float(pi_val), float(yg))
+        # The path is inflation per year; the bank sees the rise in prices each quarter
+        cb.update_observations(float((1 + pi_val) ** (1 / 4) - 1), float(yg))
         cb.step()
         rate_path.append(cb.policy_rate)
 
@@ -108,23 +122,13 @@ def _(CentralBank, TaylorRuleConfig, np, pi_coef, plt, smoothing, y_coef):
     fig.suptitle("Taylor Rule: Central Bank Response", fontsize=14)
     fig.tight_layout()
     fig
-    return (
-        axes,
-        cb,
-        cfg_taylor,
-        fig,
-        inflation_path,
-        output_gap_path,
-        periods_arr,
-        rate_path,
-        rng,
-    )
 
 
 @app.cell
 def _(mo):
-    mo.md("## 2. Government Fiscal Dynamics")
-    return ()
+    mo.md("""
+    ## 2. Government Fiscal Dynamics
+    """)
 
 
 @app.cell
@@ -152,9 +156,10 @@ def _(mo):
 
 @app.cell
 def _(
+    ConfiguredModel,
     FiscalRuleConfig,
     Government,
-    TransfersConfig,
+    ModelConfig,
     corp_tax,
     income_tax,
     np,
@@ -166,8 +171,7 @@ def _(
         tax_rate_corporate=corp_tax.value,
         tax_rate_income_base=income_tax.value,
     )
-    transfers = TransfersConfig()
-    gov = Government(fiscal_rule=fiscal, transfers=transfers)
+    gov = Government(ConfiguredModel(ModelConfig(fiscal_rule=fiscal)))
 
     gdp_base = 1_000_000.0
     _rng2 = np.random.default_rng(99)
@@ -214,7 +218,7 @@ def _(
         alpha=0.7,
     )
     axes2[0, 1].axhline(0, color="black", linewidth=0.5)
-    axes2[0, 1].set_title("Deficit (+) / Surplus (-)")
+    axes2[0, 1].set_title("Surplus (+) / Deficit (-)")
     axes2[0, 1].grid(alpha=0.3)
 
     axes2[1, 0].plot(periods2, debt_hist, color="darkred")
@@ -230,19 +234,6 @@ def _(
     fig2.suptitle("Government Fiscal Dynamics", fontsize=14)
     fig2.tight_layout()
     fig2
-    return (
-        axes2,
-        debt_hist,
-        deficit_hist,
-        fig2,
-        fiscal,
-        gdp_base,
-        gov,
-        periods2,
-        revenue_hist,
-        spending_hist,
-        transfers,
-    )
 
 
 if __name__ == "__main__":

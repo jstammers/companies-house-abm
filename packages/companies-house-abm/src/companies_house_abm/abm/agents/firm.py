@@ -166,7 +166,7 @@ class Firm(EconomyAgent):
         # Bankruptcy check
         if self.equity < 0 and self.capital > 0:
             ratio = self.equity / self.capital
-            if ratio < -self.config.firm_behavior.capacity_utilization_target:
+            if ratio < self.config.firms.exit_threshold:
                 self.bankrupt = True
 
     def pay_out_profit(self, tax: float) -> float:

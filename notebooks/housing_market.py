@@ -373,8 +373,6 @@ def _(avg_annual_income, avg_prices, mo, plt, records):
 
 @app.cell
 def _(ltvs, mo, plt):
-    mo.md("## Mortgage LTV Distribution")
-
     if ltvs:
         _fig3, ax3 = plt.subplots(figsize=(9, 4))
         ax3.hist(
@@ -391,9 +389,10 @@ def _(ltvs, mo, plt):
         ax3.set_ylabel("Density")
         ax3.legend()
         plt.tight_layout()
-        mo.ui.matplotlib(plt.gca())
+        _view = _fig3
     else:
-        mo.md("_No mortgages originated in this run._")
+        _view = mo.md("_No mortgages originated in this run._")
+    mo.vstack([mo.md("## Mortgage LTV Distribution"), _view])
     return
 
 

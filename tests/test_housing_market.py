@@ -20,7 +20,7 @@ from companies_house_abm.abm.markets.housing import HousingMarket
 
 def _model(**settings: Any) -> ConfiguredModel[ModelConfig]:
     """A model without agents, to give the settings."""
-    return ConfiguredModel(ModelConfig(**settings))
+    return ConfiguredModel(ModelConfig(**settings), seed=1)
 
 
 def _eager(mortgage: MortgageConfig | None = None, **settings: Any):

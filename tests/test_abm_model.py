@@ -108,11 +108,9 @@ class TestSimulationInit:
     def test_from_config_custom(self, tmp_path: Path):
         custom = {
             "simulation": {"periods": 5, "seed": 1},
-            "agents": {
-                "firms": {"sample_size": 20},
-                "households": {"count": 30},
-                "banks": {"count": 2},
-            },
+            "firms": {"sample_size": 20},
+            "households": {"count": 30},
+            "banks": {"count": 2},
         }
         path = tmp_path / "cfg.yml"
         with path.open("w") as fh:

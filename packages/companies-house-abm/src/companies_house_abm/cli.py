@@ -193,8 +193,10 @@ def run_simulation(
         typer.Option(
             "--config",
             "-c",
+            exists=True,
+            dir_okay=False,
             help=(
-                "Path to model YAML config file. "
+                "YAML file with the settings that differ from the usual ones. "
                 "Defaults to config/model_parameters.yml."
             ),
         ),
